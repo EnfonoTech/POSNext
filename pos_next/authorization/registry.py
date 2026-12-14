@@ -36,12 +36,16 @@ class Action:
 		them. Leave ``None`` for actions raised from the cart, before a document exists.
 	:param applies: ``(doc) -> bool``. For document-triggered actions, whether this action
 		fires for this particular document. ``None`` means "always, for this doctype".
+	:param covers: ``(approved: dict, actual: dict) -> bool``. For a binding that equality
+		cannot judge: whether the approval covers the act. ``None`` means
+		:func:`pos_next.authorization.grants.binding_matches`.
 	"""
 
 	name: str
 	binding: Callable[[dict], dict]
 	doctype: str | None = None
 	applies: Callable[..., bool] | None = None
+	covers: Callable[[dict, dict], bool] | None = None
 
 
 _ACTIONS: dict[str, Action] = {}

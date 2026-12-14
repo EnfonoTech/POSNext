@@ -18,6 +18,7 @@ FAKE = "pos_next.authorization.tests.test_actions_price.fake_breaches"
 
 
 def fake_breaches(doc):
+	"""As the real hook: one entry per row below minimum, with no quantity and no row number."""
 	return [
 		{"item_code": row["item_code"], "uom": row["uom"], "shortfall": row["shortfall"]}
 		for row in doc.get("items") or []
@@ -25,8 +26,10 @@ def fake_breaches(doc):
 	]
 
 
-def _row(item="SOAP", uom="Nos", shortfall=1.0):
-	return frappe._dict(item_code=item, uom=uom, shortfall=shortfall)
+def _row(item="SOAP", uom="Nos", shortfall=1.0, qty=1, factor=1):
+	return frappe._dict(
+		item_code=item, uom=uom, shortfall=shortfall, qty=qty, conversion_factor=factor
+	)
 
 
 def _doc(*rows, **kwargs):
@@ -42,9 +45,15 @@ def _doc(*rows, **kwargs):
 	return frappe._dict(values)
 
 
-def _token(lines="SOAP|Nos", shortfall=1.0):
-	# as request_grant builds it: amount is always set there, and is not the shortfall
-	context = {"pos_profile": PROFILE, "lines": lines, "shortfall": shortfall, "amount": 0.0}
+def _line(item="SOAP", stock_qty=1, shortfall=1.0):
+	return {"item_code": item, "stock_qty": stock_qty, "shortfall": shortfall}
+
+
+def _token(*lines, **context):
+	# as request_grant builds it: amount is always set there, and means nothing here
+	context = {"pos_profile": PROFILE, "amount": 0.0, **context}
+	if "doc" not in context:
+		context.setdefault("lines", list(lines) or [_line()])
 	return grants.issue(ACTION, "Administrator", registry.get(ACTION).binding(context))
 
 
@@ -101,23 +110,76 @@ class TestSellBelowMinimumPrice(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			self.submit(_doc())
 
+	def assertAllowed(self, approved, *rows):
+		self.submit(_doc(*rows), _token(*approved))
+
+	def assertRefused(self, approved, *rows):
+		with self.assertRaises(frappe.ValidationError):
+			self.submit(_doc(*rows), _token(*approved))
+
 	def test_lower_shortfall_accepted_higher_refused(self):
 		make_unmigrated_rule(ACTION)
 		doc = _doc(_row(shortfall=0.5))
-		self.submit(doc, _token(shortfall=1.0))
+		self.submit(doc, _token(_line(shortfall=1.0)))
 		self.assertEqual(doc.custom_authorized_by, "Administrator")
-		with self.assertRaises(frappe.ValidationError):
-			self.submit(_doc(_row(shortfall=2.0)), _token(shortfall=1.0))
+		self.assertRefused([_line(shortfall=1.0)], _row(shortfall=1.01))
 
-	def test_largest_shortfall_and_sorted_lines_match_the_preview(self):
+	def test_quantity_is_bound(self):
 		make_unmigrated_rule(ACTION)
-		doc = _doc(_row("SOAP", "Nos", 3.0), _row("PEN", "Box", 1.0), _row("SOAP", "Nos", 2.0))
-		self.submit(doc, _token("PEN|Box,SOAP|Nos", 3.0))
+		self.assertAllowed([_line(stock_qty=5)], _row(qty=3))
+		self.assertRefused([_line(stock_qty=1)], _row(qty=1000))
 
-	def test_other_lines_refused(self):
+	def test_quantity_is_counted_in_stock_units(self):
+		make_unmigrated_rule(ACTION)
+		self.assertAllowed([_line(stock_qty=40)], _row(uom="Carton", factor=40))
+		self.assertRefused([_line(stock_qty=1)], _row(uom="Carton", factor=40))
+
+	def test_every_line_is_bound_not_only_the_worst(self):
+		make_unmigrated_rule(ACTION)
+		approved = [_line("SOAP", 1, 10), _line("PEN", 1, 1)]
+		self.assertAllowed(approved, _row("PEN"), _row(shortfall=10))
+		self.assertAllowed(approved, _row(shortfall=10))  # a line dropped
+		self.assertRefused(approved, _row(shortfall=10), _row("PEN", shortfall=10))
+
+	def test_new_breaching_item_refused(self):
+		make_unmigrated_rule(ACTION)
+		self.assertRefused([_line()], _row("PEN"))
+		self.assertRefused([_line()], _row(), _row("PEN"))
+
+	def test_repeated_rows_do_not_multiply_the_quantity(self):
+		make_unmigrated_rule(ACTION)
+		self.assertRefused([_line(stock_qty=2)], _row(qty=2), _row(qty=2))
+		self.assertAllowed([_line(stock_qty=4)], _row(qty=2), _row(qty=2))  # one line split
+		self.assertAllowed([_line(stock_qty=2), _line(stock_qty=2)], _row(qty=4))  # two merged
+
+	def test_quantity_approved_cheaply_does_not_cover_a_deeper_price(self):
+		make_unmigrated_rule(ACTION)
+		approved = [_line(stock_qty=1, shortfall=10), _line(stock_qty=100, shortfall=1)]
+		self.assertAllowed(approved, _row(shortfall=10), _row(qty=100))
+		self.assertAllowed(approved, _row(shortfall=1, qty=101))
+		self.assertRefused(approved, _row(shortfall=10, qty=2))
+
+	def test_rows_above_minimum_add_nothing_to_the_approval(self):
+		"""Same item and unit, one row below minimum and one not: only the first is approved."""
+		make_unmigrated_rule(ACTION)
+		token = _token(doc=_doc(_row(qty=1), _row(shortfall=0, qty=100)))
+		with self.assertRaises(frappe.ValidationError):
+			self.submit(_doc(_row(qty=101)), token)
+
+	def test_approval_taken_from_a_document(self):
+		make_unmigrated_rule(ACTION)
+		rows = [_row(shortfall=3, qty=2), _row("PEN", "Box", factor=12)]
+		self.submit(_doc(*rows), _token(doc=_doc(*rows)))
+
+	def test_approval_without_quantities_covers_nothing(self):
 		make_unmigrated_rule(ACTION)
 		with self.assertRaises(frappe.ValidationError):
-			self.submit(_doc(_row("PEN")), _token())
+			self.submit(_doc(), _token(lines="SOAP|Nos", shortfall=1.0))
+
+	def test_approval_of_another_till_refused(self):
+		make_unmigrated_rule(ACTION)
+		with self.assertRaises(frappe.ValidationError):
+			self.submit(_doc(pos_profile="_PNXT_AUTH_OTHER"), _token())
 
 	def test_token_replayed_on_another_invoice_refused(self):
 		make_unmigrated_rule(ACTION)

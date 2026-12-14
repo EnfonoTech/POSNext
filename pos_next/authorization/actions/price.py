@@ -7,7 +7,8 @@ POS Next has no minimum price of its own. An app that has one registers the hook
 ``pos_price_breaches``: ``(doc) -> [{"item_code", "uom", "shortfall"}]``. Without it this
 action never applies.
 
-The grant is pinned to the till, the lines below minimum and the largest shortfall.
+The grant is pinned to the till and to each line below minimum: its item, its quantity in
+stock units and its shortfall per stock unit. Selling less, or nearer the minimum, is covered.
 """
 
 import frappe
@@ -16,6 +17,9 @@ from frappe.utils import cint, flt
 from pos_next.authorization.registry import Action, register
 
 ACTION_SELL_BELOW_MINIMUM_PRICE = "Sell Below Minimum Price"
+
+# float noise only: a price 0.01 lower is a lower price
+_EPSILON = 0.001
 
 
 def _breaches(doc) -> list:
@@ -33,19 +37,72 @@ def _applies(doc) -> bool:
 	return bool(_breaches(doc))
 
 
-def _binding(ctx: dict) -> dict:
-	"""The POS sends ``lines`` and ``shortfall``; at submit both come from the document.
+def _lines_from_doc(doc) -> list:
+	"""The rows below minimum, as ``{item_code, stock_qty, shortfall}``.
 
-	``amount`` is the shortfall, so a price nearer the minimum passes and a lower one does not.
-	The context's own ``amount`` (the invoice total) is deliberately not used.
+	The hook names no row and no quantity, and an item can be on several rows at different
+	prices, so each row of a breaching item is judged on its own, against the whole
+	document's discount and totals.
 	"""
-	lines, shortfall = ctx.get("lines"), ctx.get("shortfall")
-	if lines is None:
-		found = _breaches(ctx.get("doc") or {})
-		lines = ",".join(sorted({f"{line['item_code']}|{line['uom']}" for line in found}))
-		shortfall = max((flt(line["shortfall"]) for line in found), default=0)
+	items = {line["item_code"] for line in _breaches(doc)}
+	lines = []
+	for row in doc.get("items") or []:
+		if row.get("item_code") not in items:
+			continue
+		for found in _breaches(frappe._dict(doc, items=[row])):
+			lines.append(
+				{
+					"item_code": row.get("item_code"),
+					"stock_qty": flt(row.get("qty")) * (flt(row.get("conversion_factor")) or 1),
+					"shortfall": found["shortfall"],
+				}
+			)
+	return lines
 
-	return {"pos_profile": ctx.get("pos_profile"), "lines": lines, "amount": flt(shortfall)}
+
+def _binding(ctx: dict) -> dict:
+	"""The POS sends ``lines`` (as :func:`_lines_from_doc` returns them) or the priced
+	invoice as ``doc``; at submit they come from the document. Anything else approves nothing.
+	"""
+	lines = ctx.get("lines")
+	if not isinstance(lines, list):
+		lines = _lines_from_doc(ctx.get("doc") or {})
+
+	return {
+		"pos_profile": ctx.get("pos_profile"),
+		"lines": [
+			{
+				"item_code": line.get("item_code"),
+				"stock_qty": flt(line.get("stock_qty")),
+				"shortfall": flt(line.get("shortfall")),
+			}
+			for line in lines
+		],
+	}
+
+
+def _quantity(lines: list, item_code: str, shortfall: float) -> float:
+	"""Stock units of ``item_code`` sold at least ``shortfall`` below minimum."""
+	return sum(
+		max(line["stock_qty"], 0)
+		for line in lines
+		if line["item_code"] == item_code and line["shortfall"] >= shortfall
+	)
+
+
+def _covers(approved: dict, actual: dict) -> bool:
+	"""Every unit below minimum needs its own approved unit, of the same item, at least as
+	far below. Counting per depth rather than per row lets rows be split or merged, and stops
+	a small deep approval and a large shallow one from being mixed.
+	"""
+	if (approved.get("pos_profile") or None) != (actual.get("pos_profile") or None):
+		return False
+
+	return all(
+		_quantity(actual["lines"], line["item_code"], line["shortfall"])
+		<= _quantity(approved["lines"], line["item_code"], line["shortfall"] - _EPSILON) + _EPSILON
+		for line in actual["lines"]
+	)
 
 
 register(
@@ -54,5 +111,6 @@ register(
 		doctype="Sales Invoice",
 		applies=_applies,
 		binding=_binding,
+		covers=_covers,
 	)
 )
