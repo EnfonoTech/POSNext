@@ -42,7 +42,9 @@ class Action:
 	:param verify: ``(doc) -> None``. Throws when the document misstates what the rule is
 		chosen by. Runs before the rule is resolved.
 	:param approver_may_act: An approver of the rule, signed in as themselves, needs no
-		grant. The rule's self-approval setting still applies.
+		grant on another user's document; on their own only when the rule allows self-approval.
+	:param is_own: ``(context) -> bool``. Whether the act is on the session user's own work,
+		for ``approver_may_act``. ``None`` means it always is.
 	:param describe: ``(binding) -> str``. What was approved, for the authorization log.
 	"""
 
@@ -53,6 +55,7 @@ class Action:
 	covers: Callable[[dict, dict], bool] | None = None
 	verify: Callable[..., None] | None = None
 	approver_may_act: bool = False
+	is_own: Callable[[dict], bool] | None = None
 	describe: Callable[[dict], str] | None = None
 
 

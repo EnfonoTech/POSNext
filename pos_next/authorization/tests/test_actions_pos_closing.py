@@ -11,10 +11,12 @@ from frappe.tests.utils import FrappeTestCase
 
 from pos_next import hooks
 from pos_next.authorization import gate, grants, log, registry
+from pos_next.authorization.actions import pos_closing
 from pos_next.authorization.tests.helpers import (
 	CASHIER,
 	DUMMY_ACTION,
 	MANAGER,
+	OUTSIDER,
 	make_unmigrated_rule,
 	make_user,
 )
@@ -185,6 +187,33 @@ class TestClosePOSShift(FrappeTestCase):
 		frappe.set_user(MANAGER)
 		with self.assertRaises(frappe.ValidationError):
 			gate.enforce_document(_doc())
+
+	def close_as_manager(self, shift_owner, **rule):
+		make_unmigrated_rule(ACTION, approver=MANAGER, **rule)
+		frappe.set_user(MANAGER)
+		doc = _doc()
+		with patch.object(pos_closing, "shift_user", return_value=shift_owner) as owner:
+			gate.enforce_document(doc)
+		if not rule.get("allow_self_approval", 1):
+			owner.assert_called_once_with(SHIFT)  # read from the opening shift, not the request
+		return doc
+
+	def test_approver_closes_another_users_shift_with_self_approval_off(self):
+		doc = self.close_as_manager(CASHIER, allow_self_approval=0)
+		self.assertEqual(doc.custom_authorized_by, MANAGER)
+
+	def test_approver_cannot_close_own_shift_with_self_approval_off(self):
+		with self.assertRaises(gate.AuthorizationRequiredError):
+			self.close_as_manager(MANAGER, allow_self_approval=0)
+
+	def test_approver_closes_own_shift_with_self_approval_on(self):
+		self.assertEqual(self.close_as_manager(MANAGER).custom_authorized_by, MANAGER)
+
+	def test_cashier_cannot_close_another_users_shift(self):
+		make_unmigrated_rule(ACTION, approver=MANAGER, allow_self_approval=0)
+		with patch.object(pos_closing, "shift_user", return_value=OUTSIDER):
+			with self.assertRaises(gate.AuthorizationRequiredError):
+				gate.enforce_document(_doc())
 
 	def test_other_actions_are_not_opened_to_approvers(self):
 		self.assertEqual(

@@ -30,6 +30,12 @@ FIELD_AUTHORIZED_AT = "custom_authorized_at"
 INTERNAL_FLAGS = ("in_install", "in_patch", "in_migrate", "in_import", "in_setup_wizard")
 
 
+class AuthorizationRequiredError(frappe.ValidationError):
+	"""The gate's refusal. The POS knows it by ``exc_type``: the dialog title does not reach
+	its request errors.
+	"""
+
+
 def is_internal_context() -> bool:
 	return any(bool(frappe.flags.get(flag)) for flag in INTERNAL_FLAGS)
 
@@ -92,6 +98,17 @@ def context_from_doc(doc) -> dict:
 	}
 
 
+def _approver_acts(action, rule, context: dict) -> bool:
+	"""Whether the session user, an approver of ``rule``, needs no grant for this act."""
+	if not policy.is_listed_approver(rule, frappe.session.user, context):
+		return False
+
+	if rule.get("allow_self_approval"):
+		return True
+
+	return bool(action.is_own) and not action.is_own(context)
+
+
 def _enforce(action, context: dict, token: str | None, reference=None, doc=None):
 	rule = policy.resolve_rule(action.name, context.get("pos_profile"))
 	if not rule:
@@ -100,7 +117,7 @@ def _enforce(action, context: dict, token: str | None, reference=None, doc=None)
 	binding = action.binding(context)
 	grant = grants.consume(token, action.name, binding, reference) if token else None
 
-	if not grant and action.approver_may_act and policy.is_approver(rule, frappe.session.user, context):
+	if not grant and action.approver_may_act and _approver_acts(action, rule, context):
 		grant = {"approver": frappe.session.user, "binding": binding}
 
 	def _details(of: dict) -> str | None:
@@ -120,6 +137,7 @@ def _enforce(action, context: dict, token: str | None, reference=None, doc=None)
 			_("{0} requires authorization by: {1}").format(frappe._(action.name), approvers)
 			if approvers
 			else _("{0} requires authorization.").format(frappe._(action.name)),
+			AuthorizationRequiredError,
 			title=_("Authorization Required"),
 		)
 

@@ -4,9 +4,12 @@
 """POS Closing Shift authorization: a supervisor approves the close.
 
 The grant is pinned to the till and its opening shift, so it cannot close another one. An
-approver closing as themselves needs none: Desk, ``frappe.client.submit`` and amend carry no
-token.
+approver needs none to close someone else's shift (their own only when the rule allows
+self-approval): Desk, ``frappe.client.submit`` and amend carry no token.
 """
+
+import frappe
+
 
 from pos_next.authorization.registry import Action, register
 
@@ -22,11 +25,22 @@ def _binding(ctx: dict) -> dict:
 	}
 
 
+def shift_user(opening_shift):
+	return opening_shift and frappe.db.get_value("POS Opening Shift", opening_shift, "user")
+
+
+def _is_own(ctx: dict) -> bool:
+	"""The cashier of a shift is the opening shift's user, not what the closing says."""
+	user = shift_user(_binding(ctx)["opening_shift"])
+	return not user or user == frappe.session.user
+
+
 register(
 	Action(
 		name=ACTION_CLOSE_POS_SHIFT,
 		doctype="POS Closing Shift",
 		binding=_binding,
 		approver_may_act=True,
+		is_own=_is_own,
 	)
 )

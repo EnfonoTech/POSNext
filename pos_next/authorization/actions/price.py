@@ -21,6 +21,7 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from pos_next.authorization import log, policy
+from pos_next.authorization.gate import AuthorizationRequiredError
 from pos_next.authorization.registry import Action, register
 
 ACTION_SELL_BELOW_MINIMUM_PRICE = "Sell Below Minimum Price"
@@ -71,6 +72,7 @@ def _verify_till(doc) -> None:
 	)
 	frappe.throw(
 		_("A sale below the minimum price needs your own open shift on this till."),
+		AuthorizationRequiredError,
 		title=_("Authorization Required"),
 	)
 
