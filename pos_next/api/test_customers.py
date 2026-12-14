@@ -9,6 +9,7 @@ import frappe
 from pos_next.api.customers import (
 	_get_customer_assignment_context,
 	create_customer,
+	get_customer_scope,
 	get_customers,
 	get_default_loyalty_program_from_settings,
 )
@@ -177,6 +178,22 @@ class TestTillCustomerGroups(unittest.TestCase):
 
 	def test_default_customer_keeps_its_place_within_the_limit(self):
 		self.assertEqual(self._list(GROUPS, limit="1"), ["Walk In"])
+
+	def _scope(self, groups, default="Walk In"):
+		with (
+			patch("pos_next.api.customers._till_customer_groups", return_value=groups),
+			patch("frappe.get_cached_value", return_value=default),
+			patch("frappe.has_permission", return_value=True),
+		):
+			return get_customer_scope(pos_profile="POS-A")
+
+	def test_scope_is_empty_without_a_restriction(self):
+		self.assertEqual(self._scope([]), "")
+
+	def test_scope_changes_with_the_groups_and_the_default_customer(self):
+		self.assertEqual(self._scope(GROUPS), self._scope(list(reversed(GROUPS))))
+		self.assertNotEqual(self._scope(GROUPS), self._scope(["Retail"]))
+		self.assertNotEqual(self._scope(GROUPS), self._scope(GROUPS, default="Anna"))
 
 	def _create(self, requested, allowed, leaves, settings_default="Wholesale"):
 		"""The customer_group create_customer inserts at a till limited to ``allowed``."""

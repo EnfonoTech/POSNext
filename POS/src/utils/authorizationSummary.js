@@ -5,7 +5,10 @@ function t(text) {
 	return typeof translate === "function" ? translate(text) : text;
 }
 
-export function buildAuthorizationSummary(state = {}, { formatAmount = formatCurrency } = {}) {
+export function buildAuthorizationSummary(
+	state = {},
+	{ formatAmount = formatCurrency, companyCurrency } = {},
+) {
 	const context = state.context || {};
 	const rows = [];
 
@@ -29,7 +32,7 @@ export function buildAuthorizationSummary(state = {}, { formatAmount = formatCur
 			key: "lines",
 			label: t("Below minimum price, per stock unit"),
 			value: context.lines
-				.map((line) => `${line.item_code} (${formatAmount(line.shortfall)})`)
+				.map((line) => `${line.item_code} (${formatAmount(line.shortfall, companyCurrency)})`)
 				.join(", "),
 		});
 	}

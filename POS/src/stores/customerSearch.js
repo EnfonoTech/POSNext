@@ -23,7 +23,9 @@ export const useCustomerSearchStore = defineStore("customerSearch", () => {
 
 	// Sync state
 	const CUSTOMERS_SYNC_KEY = "pos_customers_last_sync";
-	let serverDataFresh = false;
+	// What the till's customer groups allowed when the cached list was built ("" = everyone)
+	const CUSTOMERS_SCOPE_KEY = "pos_customers_scope";
+	let freshFor = null; // till whose server data this page already has
 
 	// Ultra-fast search helper - optimized for speed
 	function quickMatch(search, customer) {
@@ -201,7 +203,7 @@ export const useCustomerSearchStore = defineStore("customerSearch", () => {
 		}
 
 		// Skip if we already have fresh server data this session
-		if (!forceReload && serverDataFresh && allCustomers.value.length > 0) {
+		if (!forceReload && freshFor === posProfile && allCustomers.value.length > 0) {
 			return;
 		}
 
@@ -217,9 +219,21 @@ export const useCustomerSearchStore = defineStore("customerSearch", () => {
 
 			// Step 2: If online, fetch delta from server
 			if (!isOffline()) {
+				// null = could not be read: keep the cache as it is
+				const scope = await call("pos_next.api.customers.get_customer_scope", {
+					pos_profile: posProfile,
+				}).then(
+					(response) => response?.message ?? response,
+					() => null
+				);
+				// A delta only adds: a list built for other groups is replaced whole
+				const rebuild =
+					forceReload ||
+					(scope !== null && scope !== (localStorage.getItem(CUSTOMERS_SCOPE_KEY) ?? ""));
+
 				// Empty cache: a delta since the last sync would return nothing, so fetch everything
 				const lastSync =
-					forceReload || !cachedCustomers?.length ? null : localStorage.getItem(CUSTOMERS_SYNC_KEY);
+					rebuild || !cachedCustomers?.length ? null : localStorage.getItem(CUSTOMERS_SYNC_KEY);
 
 				const response = await call("pos_next.api.customers.get_customers", {
 					pos_profile: posProfile,
@@ -230,9 +244,9 @@ export const useCustomerSearchStore = defineStore("customerSearch", () => {
 				});
 				const delta = response?.message || response || [];
 
-				// A forced reload is the whole list: drop what the till may no longer sell to
-				// (customer group rules changed, customer deleted)
-				if (forceReload && delta.length > 0) {
+				// The whole list: drop what the till may no longer sell to (customer group
+				// rules changed, customer deleted)
+				if (rebuild) {
 					const listed = new Set(delta.map((c) => c.name));
 					const gone = allCustomers.value.filter((c) => !listed.has(c.name)).map((c) => c.name);
 					if (gone.length) {
@@ -270,7 +284,8 @@ export const useCustomerSearchStore = defineStore("customerSearch", () => {
 					);
 				}
 
-				serverDataFresh = true;
+				freshFor = posProfile;
+				if (scope !== null) localStorage.setItem(CUSTOMERS_SCOPE_KEY, scope);
 				localStorage.setItem(CUSTOMERS_SYNC_KEY, new Date().toISOString());
 			} else if (allCustomers.value.length === 0) {
 				// Offline and cache is empty

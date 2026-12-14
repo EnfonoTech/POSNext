@@ -1177,6 +1177,7 @@ import { usePOSSyncStore } from "@/stores/posSync";
 import { usePOSUIStore } from "@/stores/posUI";
 import { useBootstrapStore } from "@/stores/bootstrap";
 import { useAuthorization } from "@/composables/useAuthorization";
+import { retryAfterRefusal } from "@/utils/authorizationError";
 import {
 	approvePrice,
 	offlineBreaches,
@@ -2438,11 +2439,15 @@ async function handlePaymentCompleted(paymentData) {
 			const soldItemCodes = cartStore.invoiceItems.map((item) => item.item_code);
 			const soldBatches = cartStore.invoiceItems.filter((item) => item.batch_no);
 
-			const result = await cartStore.submitInvoice({
-				isCreditSale: Boolean(paymentData.is_credit_sale),
-				receivableAccount: paymentData.receivable_account || null,
-				approve: approveSalePrice,
-			});
+			const result = await retryAfterRefusal(
+				() =>
+					cartStore.submitInvoice({
+						isCreditSale: Boolean(paymentData.is_credit_sale),
+						receivableAccount: paymentData.receivable_account || null,
+						approve: approveSalePrice,
+					}),
+				bootstrapStore.refresh
+			);
 
 			if (result) {
 				uiStore.clearLastOfflinePrintDoc();

@@ -34,7 +34,24 @@ function errorTexts(error) {
  * @returns {boolean}
  */
 export function isAuthorizationError(error) {
+	if (error?.exc_type === "AuthorizationRequiredError") return true;
 	return errorTexts(error).some((text) => text.includes(AUTHORIZATION_TITLE));
+}
+
+/**
+ * Run a gated flow; when the server refuses for want of an approval, the rules may have
+ * changed since the till loaded them: reload them and run the flow once more.
+ * @param {() => Promise<any>} attempt Asks for approval (if the rules say so) and submits.
+ * @param {() => Promise<any>} refresh Reloads the rules.
+ */
+export async function retryAfterRefusal(attempt, refresh) {
+	try {
+		return await attempt();
+	} catch (error) {
+		if (!isAuthorizationError(error)) throw error;
+		await refresh();
+		return await attempt();
+	}
 }
 
 /**

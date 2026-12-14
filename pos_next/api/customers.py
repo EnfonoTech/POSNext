@@ -3,6 +3,8 @@ FatehPOS Customer API
 Handles customer search, creation, and management for POS operations
 """
 
+import json
+
 import frappe
 from frappe import _
 from frappe.utils import cint
@@ -23,6 +25,20 @@ def _till_customer_groups(pos_profile):
 	if not (hooks and pos_profile):
 		return []
 	return frappe.get_attr(hooks[-1])(pos_profile) or []
+
+
+@frappe.whitelist()
+def get_customer_scope(pos_profile: str) -> str:
+	"""What the till's customer list is filtered by, "" when unrestricted.
+
+	The till keeps its list cached and rebuilds it when this changes.
+	"""
+	frappe.has_permission("Sales Invoice", "create", throw=True)
+	groups = _till_customer_groups(pos_profile)
+	if not groups:
+		return ""
+	default = frappe.get_cached_value("POS Profile", pos_profile, "customer")
+	return json.dumps([sorted(groups), default])
 
 
 @frappe.whitelist()

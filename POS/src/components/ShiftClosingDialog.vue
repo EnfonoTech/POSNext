@@ -1180,6 +1180,8 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { isAuthorizationError, useAuthorization } from "../composables/useAuthorization";
 import { useShift, shiftState } from "../composables/useShift";
+import { useBootstrapStore } from "../stores/bootstrap";
+import { retryAfterRefusal } from "../utils/authorizationError";
 import { parseError } from "../utils/errorHandler";
 import { useFormatters } from "../composables/useFormatters";
 import { useToast } from "../composables/useToast";
@@ -1209,6 +1211,7 @@ const open = computed({
 
 const { getClosingShiftData, submitClosingShift } = useShift();
 const { requireAuthorization } = useAuthorization();
+const bootstrapStore = useBootstrapStore();
 const { formatCurrency, formatQuantity, formatDateTime, formatTime } = useFormatters();
 const { showSuccess, showWarning } = useToast();
 const posSettingsStore = usePOSSettingsStore();
@@ -1339,17 +1342,26 @@ async function submitClosing() {
 			});
 		}
 
-		const grant = await requireAuthorization("Close POS Shift", {
-			pos_profile: closingData.value.pos_profile,
-			pos_opening_shift: closingData.value.pos_opening_shift,
-			actionLabel: __("Close POS Shift"),
-		});
-		if (!grant) return; // approval cancelled: the shift stays open
+		let cancelled = false;
+		const attempt = async () => {
+			const grant = await requireAuthorization("Close POS Shift", {
+				pos_profile: closingData.value.pos_profile,
+				pos_opening_shift: closingData.value.pos_opening_shift,
+				actionLabel: __("Close POS Shift"),
+			});
+			if (!grant) {
+				cancelled = true;
+				return null;
+			}
+			// A new grant each attempt, so a failed close can be retried
+			return submitResource.submit({
+				closing_shift: { ...closingData.value, authorization_token: grant.grant_token },
+			});
+		};
 
-		// Submit to server. A new grant each attempt, so a failed close can be retried
-		const result = await submitResource.submit({
-			closing_shift: { ...closingData.value, authorization_token: grant.grant_token },
-		});
+		// Submit to server
+		const result = await retryAfterRefusal(attempt, bootstrapStore.refresh);
+		if (cancelled) return; // approval cancelled: the shift stays open
 		const closingShiftName = result?.name ?? submitResource.data?.name;
 		if (closingShiftName) {
 			try {
