@@ -1,3 +1,4 @@
+import { retryAfterRefusal } from "@/utils/authorizationError"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
 	approvePrice,
@@ -108,6 +109,43 @@ describe("approvePrice", () => {
 		expect(context.pos_profile).toBe("Till 1")
 		expect(context.lines).toBe(lines)
 		expect(context.shortfall).toBe(1)
+	})
+
+	// The server is the judge: a preview that cannot be had never blocks a sale
+	it("lets the sale continue without a token when the preview fails", async () => {
+		const call = vi.fn().mockRejectedValue(new Error("Network Error"))
+		const requireAuthorization = vi.fn()
+		expect(await approvePrice(cart, { rules, call, requireAuthorization })).toEqual({ token: null })
+		expect(requireAuthorization).not.toHaveBeenCalled()
+	})
+
+	it("asks for the PIN on the retry after the server refuses a sale whose preview failed", async () => {
+		const call = vi.fn().mockRejectedValueOnce(new Error("Network Error"))
+		call.mockResolvedValue({ lines, shortfall: 1 })
+		const requireAuthorization = vi.fn().mockResolvedValue({ grant_token: "abc" })
+		const submit = vi.fn(async (token) => {
+			if (!token) throw { exc_type: "AuthorizationRequiredError" }
+			return token
+		})
+		const attempt = async () =>
+			submit((await approvePrice(cart, { rules, call, requireAuthorization })).token)
+
+		expect(await retryAfterRefusal(attempt, vi.fn())).toBe("abc")
+		expect(requireAuthorization).toHaveBeenCalledTimes(1)
+		expect(submit).toHaveBeenCalledTimes(2)
+	})
+
+	it("tries only twice when the preview keeps failing and the server keeps refusing", async () => {
+		const call = vi.fn().mockRejectedValue(new Error("Network Error"))
+		const refusal = { exc_type: "AuthorizationRequiredError" }
+		const submit = vi.fn().mockRejectedValue(refusal)
+		const attempt = async () => {
+			await approvePrice(cart, { rules, call })
+			return submit()
+		}
+
+		await expect(retryAfterRefusal(attempt, vi.fn())).rejects.toBe(refusal)
+		expect(submit).toHaveBeenCalledTimes(2)
 	})
 
 	it("returns null when the supervisor dialog is cancelled", async () => {

@@ -61,14 +61,23 @@ export function offlineBreaches(items, discountRatio, minPrices, conversionRate 
 /**
  * Ask for approval of the lines the server finds below minimum, before the draft is saved.
  * A new request every time: a grant is never kept for a retry or a changed cart.
+ * A preview that fails asks nothing ({token: null}).
  * @returns {Promise<{token: string|null}|null>} null when the cashier cancelled.
  */
 export async function approvePrice(invoice, { rules, call, requireAuthorization, label }) {
 	if (!rules?.minimum_price) return { token: null }
 
-	const response = await call("fateh_erp_v2.pos_rules.api.preview", {
-		invoice: JSON.stringify(invoice),
-	})
+	let response
+	try {
+		response = await call("fateh_erp_v2.pos_rules.api.preview", {
+			invoice: JSON.stringify(invoice),
+		})
+	} catch (error) {
+		// Never block payment on the preview: the server refuses a real breach at submit,
+		// and the retry after that refusal previews again.
+		console.warn("Minimum price preview failed:", error)
+		return { token: null }
+	}
 	const { lines, shortfall } = response?.message || response || {}
 	if (!lines?.length) return { token: null }
 
