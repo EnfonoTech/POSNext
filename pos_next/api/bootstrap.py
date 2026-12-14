@@ -20,6 +20,7 @@ Data Returned:
     - pos_profile: POS Profile configuration
     - pos_settings: POS-specific settings
     - payment_methods: Available payment methods
+    - pos_rules: Till rules from another app (hooks key pos_rules_bootstrap), {} without one
 
 Performance: ~300-500ms faster than multiple API calls
 """
@@ -51,7 +52,8 @@ def get_initial_data():
 			shift: dict | None,
 			pos_profile: dict | None,
 			pos_settings: dict | None,
-			payment_methods: list
+			payment_methods: list,
+			pos_rules: dict
 		}
 
 	Raises:
@@ -71,6 +73,7 @@ def get_initial_data():
 		"pos_profile": None,
 		"pos_settings": None,
 		"payment_methods": [],
+		"pos_rules": {},
 	}
 
 	# Get open shift - if no shift, return early with defaults
@@ -110,6 +113,8 @@ def get_initial_data():
 	result["payment_methods"] = _get_payment_methods(pos_profile_name)
 	result["authorization_policy"] = _get_authorization_policy(pos_profile_name)
 	result["authorization_pin_length"] = _get_authorization_pin_length()
+	# only ever for the till of the session user's own open shift
+	result["pos_rules"] = _get_pos_rules(pos_profile_name)
 
 	return result
 
@@ -137,6 +142,19 @@ def _get_authorization_pin_length():
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), "Get Authorization PIN Length Error")
 		return 4
+
+
+def _get_pos_rules(pos_profile_name):
+	"""What another app's till rules need at start (hooks key pos_rules_bootstrap); {} without one.
+
+	The hook does not check permissions: pass only a till the session user may use.
+	"""
+	try:
+		hooks = frappe.get_hooks("pos_rules_bootstrap")
+		return (frappe.get_attr(hooks[-1])(pos_profile_name) or {}) if hooks else {}
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), "Get POS Rules Error")
+		return {}
 
 
 def _get_user_language():

@@ -1997,3 +1997,4 @@ Points applied: {0}. Please pay remaining {1} with {2},تم خصم النقاط:
 "Close POS Shift","إغلاق وردية نقطة البيع",""
 "Sell Below Minimum Price","البيع بأقل من الحد الأدنى للسعر",""
 "A sale below the minimum price needs your own open shift on this till.","البيع بأقل من الحد الأدنى للسعر يتطلب وردية مفتوحة باسمك على نقطة البيع هذه.",""
+"This POS Profile allows no Customer Group that can hold a customer.","لا يسمح ملف نقطة البيع هذا بأي مجموعة عملاء يمكن إضافة عميل إليها.",""

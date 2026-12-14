@@ -5,12 +5,26 @@ Handles customer search, creation, and management for POS operations
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 from pos_next.integrations.registry import (
 	after_customer_insert,
 	prepare_customer_doc,
 	validate_customer_create,
 )
+
+
+def _till_customer_groups(pos_profile):
+	"""Customer groups the till may sell to, from the app registering hooks key pos_customer_groups.
+
+	[] (no app, no till, or no restriction) leaves every customer in the list.
+	"""
+	hooks = frappe.get_hooks("pos_customer_groups")
+	if not (hooks and pos_profile):
+		return []
+	return frappe.get_attr(hooks[-1])(pos_profile) or []
+
+
 @frappe.whitelist()
 def get_customers(search_term="", pos_profile=None, limit=20, modified_since=None):
 	"""
@@ -18,7 +32,8 @@ def get_customers(search_term="", pos_profile=None, limit=20, modified_since=Non
 
 	Args:
 	    search_term (str): Search query (name, mobile, or customer ID)
-	    pos_profile (str): POS Profile to filter by customer group
+	    pos_profile (str): POS Profile; its allowed customer groups (hook) filter the list,
+	        the till's default customer always staying in
 	    limit (int): Maximum number of results to return
 	    modified_since (str): Fetch customers modified after this timestamp (ISO format)
 
@@ -32,15 +47,6 @@ def get_customers(search_term="", pos_profile=None, limit=20, modified_since=Non
 
 		filters = {}
 		or_filters = []
-
-		# Filter by POS Profile customer group if specified
-		if pos_profile:
-			frappe.logger().debug(f"Loading POS Profile: {pos_profile}")
-			profile_doc = frappe.get_cached_doc("POS Profile", pos_profile)
-			# Check if customer_group field exists (it may not exist in all versions)
-			if hasattr(profile_doc, "customer_group") and profile_doc.customer_group:
-				filters["customer_group"] = profile_doc.customer_group
-				frappe.logger().debug(f"Filtering by customer_group: {profile_doc.customer_group}")
 
 		if modified_since:
 			# Delta sync: include disabled customers so frontend can purge them
@@ -59,15 +65,31 @@ def get_customers(search_term="", pos_profile=None, limit=20, modified_since=Non
 				["Customer", "email_id", "like", like_term],
 			]
 
+		groups = _till_customer_groups(pos_profile)
+		if groups:
+			filters["customer_group"] = ["in", groups]
+
 		customer_limit = limit if limit not in (None, 0) else frappe.db.count("Customer", filters)
+		query = {
+			"or_filters": or_filters or None,
+			"fields": ["name", "customer_name", "mobile_no", "email_id", "disabled"],
+		}
 		result = frappe.get_all(
 			"Customer",
 			filters=filters,
-			or_filters=or_filters or None,
-			fields=["name", "customer_name", "mobile_no", "email_id", "disabled"],
 			limit=customer_limit,
 			order_by="customer_name asc",
+			**query,
 		)
+
+		# The till's default customer is sold to whatever its group, so it must stay listed
+		default = groups and frappe.get_cached_value("POS Profile", pos_profile, "customer")
+		if default and all(row.name != default for row in result):
+			# same search and disabled/modified filters, without the group
+			own = {key: value for key, value in filters.items() if key != "customer_group"}
+			own["name"] = default
+			result = frappe.get_all("Customer", filters=own, **query) + result
+			result = result[: cint(limit) or None]
 		frappe.logger().debug(f"get_customers returned {len(result)} customers")
 		return result
 	except Exception as e:
@@ -130,7 +152,8 @@ def create_customer(
 		pos_profile=pos_profile,
 	)
 
-	resolved_customer_group = _resolve_leaf_customer_group(customer_group)
+	# A till limited to some groups must not create a customer it then cannot sell to
+	resolved_customer_group = _resolve_leaf_customer_group(customer_group, _till_customer_groups(pos_profile))
 	resolved_territory = _resolve_leaf_territory(territory)
 
 	customer = frappe.get_doc(
@@ -189,26 +212,32 @@ def _is_leaf_territory(name):
 	return frappe.db.get_value("Territory", name, "is_group") == 0
 
 
-def _resolve_leaf_customer_group(customer_group=None):
+def _resolve_leaf_customer_group(customer_group=None, allowed=None):
 	"""
 	Resolve a non-group Customer Group for POS creates.
 
 	Selling Settings often defaults to 'All Customer Groups' (is_group=1), which
 	ERPNext rejects on Customer.validate. Prefer an explicit leaf, then Selling
-	Settings only if it is a leaf, then any leaf group.
+	Settings only if it is a leaf, then any leaf group. A non-empty ``allowed``
+	restricts every candidate to those groups.
 	"""
 	candidates = [
 		customer_group,
 		frappe.db.get_single_value("Selling Settings", "customer_group"),
 	]
 	for name in candidates:
-		if _is_leaf_customer_group(name):
+		if (not allowed or name in allowed) and _is_leaf_customer_group(name):
 			return name
 
-	leaf = frappe.db.get_value("Customer Group", {"is_group": 0}, "name", order_by="lft")
+	filters = {"is_group": 0}
+	if allowed:
+		filters["name"] = ["in", allowed]
+	leaf = frappe.db.get_value("Customer Group", filters, "name", order_by="lft")
 	if leaf:
 		return leaf
 
+	if allowed:
+		frappe.throw(_("This POS Profile allows no Customer Group that can hold a customer."))
 	frappe.throw(_("No non-group Customer Group found. Please create one in Customer Group."))
 
 
