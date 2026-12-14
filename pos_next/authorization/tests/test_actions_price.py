@@ -4,17 +4,28 @@
 """Tests for the "Sell Below Minimum Price" action. The price rule itself belongs to the app
 that registers ``pos_price_breaches``; here it is faked."""
 
+import json
 from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from pos_next.authorization import gate, grants, registry
+from pos_next.api import authorization as api
+from pos_next.authorization import gate, grants, log, registry
 from pos_next.authorization.tests.helpers import make_unmigrated_rule
 
 ACTION = "Sell Below Minimum Price"
 PROFILE = "_PNXT_AUTH_TILL"
 FAKE = "pos_next.authorization.tests.test_actions_price.fake_breaches"
+SHIFT = "_PNXT_AUTH_SHIFT"
+
+
+def _log_doctype() -> dict:
+	path = frappe.get_app_path(
+		"pos_next", "pos_next_auth_gate", "doctype", "pos_authorization_log", "pos_authorization_log.json"
+	)
+	with open(path) as handle:
+		return json.load(handle)
 
 
 def fake_breaches(doc):
@@ -38,6 +49,7 @@ def _doc(*rows, **kwargs):
 		"name": "_PNXT_AUTH_SINV_1",
 		"is_pos": 1,
 		"pos_profile": PROFILE,
+		"posa_pos_opening_shift": SHIFT,
 		"items": list(rows) or [_row()],
 		"flags": frappe._dict(),
 	}
@@ -71,6 +83,19 @@ class TestSellBelowMinimumPrice(FrappeTestCase):
 		)
 		patcher.start()
 		self.addCleanup(patcher.stop)
+
+		self.shift = frappe._dict(
+			user=frappe.session.user, pos_profile=PROFILE, status="Open", docstatus=1
+		)
+		real_get_value = frappe.db.get_value
+		def get_value(*args, **kwargs):
+			if args and args[0] == "POS Opening Shift":
+				return self.shift if args[1] == SHIFT else None
+			return real_get_value(*args, **kwargs)
+
+		shifts = patch.object(frappe.db, "get_value", side_effect=get_value)
+		shifts.start()
+		self.addCleanup(shifts.stop)
 
 	def tearDown(self):
 		frappe.db.delete("POS Authorization Rule", {"action": ACTION})
@@ -188,3 +213,65 @@ class TestSellBelowMinimumPrice(FrappeTestCase):
 		self.submit(_doc(), token)  # retry of the same invoice
 		with self.assertRaises(frappe.ValidationError):
 			self.submit(_doc(name="_PNXT_AUTH_SINV_2"), token)
+
+	def assertShiftRefused(self, **doc):
+		"""Refused although the token matches the till the invoice names."""
+		token = _token(pos_profile=doc.get("pos_profile", PROFILE))
+		with self.assertRaisesRegex(frappe.ValidationError, "shift"):
+			self.submit(_doc(**doc), token)
+
+	def test_till_named_by_the_request_is_not_believed(self):
+		make_unmigrated_rule(ACTION)
+		self.assertShiftRefused(pos_profile="_PNXT_AUTH_EASY_TILL")
+
+	def test_sale_without_a_shift_refused(self):
+		make_unmigrated_rule(ACTION)
+		self.assertShiftRefused(posa_pos_opening_shift=None)
+		self.assertShiftRefused(posa_pos_opening_shift="_PNXT_AUTH_NO_SUCH_SHIFT")
+
+	def test_shift_must_be_the_users_own_and_open(self):
+		make_unmigrated_rule(ACTION)
+		for field, value in (("user", "Guest"), ("status", "Closed"), ("docstatus", 2)):
+			with self.subTest(field=field):
+				good, self.shift[field] = self.shift[field], value
+				self.assertShiftRefused()
+				self.shift[field] = good
+
+	def test_shift_not_asked_for_back_office_or_above_minimum(self):
+		make_unmigrated_rule(ACTION)
+		gate.enforce_document(_doc(is_pos=0, posa_pos_opening_shift=None))
+		gate.enforce_document(_doc(_row(shortfall=0), posa_pos_opening_shift=None))
+
+	def test_without_rule_the_shift_is_not_asked(self):
+		gate.enforce_document(_doc(posa_pos_opening_shift=None))
+
+	def logged(self, act) -> list:
+		with patch.object(log, "_insert") as insert:
+			act()
+		return [call.args[0] for call in insert.call_args_list]
+
+	def test_log_records_the_approved_lines_on_spend(self):
+		make_unmigrated_rule(ACTION)
+		token = _token(_line(stock_qty=5, shortfall=2.0))
+		rows = self.logged(lambda: self.submit(_doc(), token))
+		self.assertEqual(
+			json.loads(rows[-1]["details"]), [{"item_code": "SOAP", "stock_qty": 5.0, "shortfall": 2.0}]
+		)
+
+	def test_log_records_the_requested_lines(self):
+		make_unmigrated_rule(ACTION)
+		context = {"pos_profile": PROFILE, "lines": [_line(stock_qty=3)]}
+		with patch.object(api.pin_store, "is_locked_out", return_value=False):
+			with patch.object(api.pin_store, "has_pin", return_value=True):
+				with patch.object(api.pin_store, "verify", return_value=True):
+					with patch.object(api.pin_store, "clear_failures"):
+						rows = self.logged(
+							lambda: self.assertTrue(
+								api.request_grant(ACTION, "Administrator", "0000", context)["authorized"]
+							)
+						)
+		self.assertEqual(rows[-1]["result"], log.RESULT_GRANTED)
+		self.assertEqual(json.loads(rows[-1]["details"])[0]["stock_qty"], 3.0)
+
+	def test_log_has_a_field_for_the_lines(self):
+		self.assertIn("details", [field["fieldname"] for field in _log_doctype()["fields"]])

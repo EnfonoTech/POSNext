@@ -48,6 +48,9 @@ def enforce_document(doc, method=None):
 		if action.applies and not action.applies(doc):
 			continue
 
+		if action.verify:
+			action.verify(doc)
+
 		_enforce(
 			action,
 			context_from_doc(doc),
@@ -94,7 +97,14 @@ def _enforce(action, context: dict, token: str | None, reference=None, doc=None)
 	if not rule:
 		return None
 
-	grant = grants.consume(token, action.name, action.binding(context), reference) if token else None
+	binding = action.binding(context)
+	grant = grants.consume(token, action.name, binding, reference) if token else None
+
+	if not grant and action.approver_may_act and policy.is_approver(rule, frappe.session.user, context):
+		grant = {"approver": frappe.session.user, "binding": binding}
+
+	def _details(of: dict) -> str | None:
+		return action.describe(of) if action.describe else None
 
 	if not grant:
 		log.record(
@@ -102,6 +112,7 @@ def _enforce(action, context: dict, token: str | None, reference=None, doc=None)
 			result=log.RESULT_DENIED,
 			reference=reference,
 			pos_profile=context.get("pos_profile"),
+			details=_details(binding),
 			survive_rollback=True,
 		)
 		approvers = policy.describe_approvers(rule)
@@ -122,6 +133,7 @@ def _enforce(action, context: dict, token: str | None, reference=None, doc=None)
 		result=log.RESULT_GRANTED,
 		reference=reference,
 		pos_profile=context.get("pos_profile"),
+		details=_details(grant["binding"]),
 	)
 
 	return grant

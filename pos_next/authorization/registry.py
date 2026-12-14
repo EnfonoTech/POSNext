@@ -39,6 +39,11 @@ class Action:
 	:param covers: ``(approved: dict, actual: dict) -> bool``. For a binding that equality
 		cannot judge: whether the approval covers the act. ``None`` means
 		:func:`pos_next.authorization.grants.binding_matches`.
+	:param verify: ``(doc) -> None``. Throws when the document misstates what the rule is
+		chosen by. Runs before the rule is resolved.
+	:param approver_may_act: An approver of the rule, signed in as themselves, needs no
+		grant. The rule's self-approval setting still applies.
+	:param describe: ``(binding) -> str``. What was approved, for the authorization log.
 	"""
 
 	name: str
@@ -46,6 +51,9 @@ class Action:
 	doctype: str | None = None
 	applies: Callable[..., bool] | None = None
 	covers: Callable[[dict, dict], bool] | None = None
+	verify: Callable[..., None] | None = None
+	approver_may_act: bool = False
+	describe: Callable[[dict], str] | None = None
 
 
 _ACTIONS: dict[str, Action] = {}

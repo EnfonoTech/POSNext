@@ -10,8 +10,14 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from pos_next import hooks
-from pos_next.authorization import gate, grants, registry
-from pos_next.authorization.tests.helpers import make_unmigrated_rule
+from pos_next.authorization import gate, grants, log, registry
+from pos_next.authorization.tests.helpers import (
+	CASHIER,
+	DUMMY_ACTION,
+	MANAGER,
+	make_unmigrated_rule,
+	make_user,
+)
 from pos_next.pos_next.doctype.pos_closing_shift import pos_closing_shift as closing
 
 ACTION = "Close POS Shift"
@@ -53,9 +59,14 @@ def _token(shift=SHIFT):
 
 class TestClosePOSShift(FrappeTestCase):
 	def setUp(self):
+		frappe.set_user("Administrator")
 		frappe.db.delete("POS Authorization Rule", {"action": ACTION})
+		make_user(CASHIER)
+		make_user(MANAGER)
+		frappe.set_user(CASHIER)
 
 	def tearDown(self):
+		frappe.set_user("Administrator")
 		frappe.db.delete("POS Authorization Rule", {"action": ACTION})
 
 	def submit(self, doc, token=None):
@@ -137,3 +148,45 @@ class TestClosePOSShift(FrappeTestCase):
 			with patch.object(closing.frappe, "get_all", return_value=[]):
 				doc.validate()
 		self.assertEqual(doc.pos_profile, PROFILE)
+
+	def test_approver_closes_without_token_and_is_recorded(self):
+		make_unmigrated_rule(ACTION, approver=MANAGER)
+		frappe.set_user(MANAGER)
+		doc = _doc()
+		with patch.object(log, "_insert") as insert:
+			gate.enforce_document(doc)  # Desk, frappe.client.submit and amend all come here
+		self.assertEqual(doc.custom_authorized_by, MANAGER)
+		self.assertTrue(doc.custom_authorized_at)
+		row = insert.call_args.args[0]
+		self.assertEqual((row["result"], row["approver"], row["reference"]), ("Granted", MANAGER, doc.name))
+
+	def test_cashier_without_token_stays_refused(self):
+		make_unmigrated_rule(ACTION, approver=MANAGER)
+		with self.assertRaises(frappe.ValidationError):
+			gate.enforce_document(_doc())
+
+	def test_approver_of_another_till_is_refused(self):
+		"""The rule read is the closing till's own, not any rule the user approves under."""
+		make_unmigrated_rule(ACTION, approver=CASHIER)
+		own = frappe.get_value("POS Authorization Rule", {"action": ACTION})
+		other = frappe.copy_doc(frappe.get_doc("POS Authorization Rule", own))
+		other.action = DUMMY_ACTION
+		other.approvers[0].user = MANAGER
+		other.insert(ignore_permissions=True)
+		frappe.db.set_value(
+			"POS Authorization Rule", other.name, {"action": ACTION, "pos_profile": "_PNXT_AUTH_OTHER"}
+		)
+		frappe.set_user(MANAGER)
+		with self.assertRaises(frappe.ValidationError):
+			gate.enforce_document(_doc())
+
+	def test_self_approval_setting_applies(self):
+		make_unmigrated_rule(ACTION, approver=MANAGER, allow_self_approval=0)
+		frappe.set_user(MANAGER)
+		with self.assertRaises(frappe.ValidationError):
+			gate.enforce_document(_doc())
+
+	def test_other_actions_are_not_opened_to_approvers(self):
+		self.assertEqual(
+			[a.name for a in registry.all_actions() if a.approver_may_act], [ACTION]
+		)

@@ -3,7 +3,9 @@
 
 """POS Closing Shift authorization: a supervisor approves the close.
 
-The grant is pinned to the till and its opening shift, so it cannot close another one.
+The grant is pinned to the till and its opening shift, so it cannot close another one. An
+approver closing as themselves needs none: Desk, ``frappe.client.submit`` and amend carry no
+token.
 """
 
 from pos_next.authorization.registry import Action, register
@@ -20,4 +22,11 @@ def _binding(ctx: dict) -> dict:
 	}
 
 
-register(Action(name=ACTION_CLOSE_POS_SHIFT, doctype="POS Closing Shift", binding=_binding))
+register(
+	Action(
+		name=ACTION_CLOSE_POS_SHIFT,
+		doctype="POS Closing Shift",
+		binding=_binding,
+		approver_may_act=True,
+	)
+)

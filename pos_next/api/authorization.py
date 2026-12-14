@@ -161,7 +161,16 @@ def request_grant(action: str, approver: str, pin: str, context=None) -> dict:
 		return _deny(log.RESULT_INVALID_PIN, _("Incorrect PIN"))
 
 	pin_store.clear_failures(approver)
-	token = grants.issue(action, approver, action_def.binding(context))
+	binding = action_def.binding(context)
+	token = grants.issue(action, approver, binding)
+	if action_def.describe:
+		log.record(
+			action=action,
+			approver=approver,
+			result=log.RESULT_GRANTED,
+			pos_profile=pos_profile,
+			details=action_def.describe(binding),
+		)
 
 	return {
 		"authorized": True,

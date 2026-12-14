@@ -9,11 +9,18 @@ action never applies.
 
 The grant is pinned to the till and to each line below minimum: its item, its quantity in
 stock units and its shortfall per stock unit. Selling less, or nearer the minimum, is covered.
+
+The till is the one on the cashier's own open shift: the invoice's ``pos_profile`` comes from
+the request, and could name a till with an easier rule.
 """
 
+import json
+
 import frappe
+from frappe import _
 from frappe.utils import cint, flt
 
+from pos_next.authorization import log, policy
 from pos_next.authorization.registry import Action, register
 
 ACTION_SELL_BELOW_MINIMUM_PRICE = "Sell Below Minimum Price"
@@ -35,6 +42,37 @@ def _applies(doc) -> bool:
 	if (doc.get("flags") or {}).get("pos_offline_sync"):
 		return False
 	return bool(_breaches(doc))
+
+
+def _verify_till(doc) -> None:
+	# with no rule anywhere there is nothing to choose between
+	if not frappe.db.exists(policy.RULE_DOCTYPE, {"action": ACTION_SELL_BELOW_MINIMUM_PRICE, "enabled": 1}):
+		return
+
+	name = doc.get("posa_pos_opening_shift")
+	shift = name and frappe.db.get_value(
+		"POS Opening Shift", name, ["user", "pos_profile", "status", "docstatus"], as_dict=True
+	)
+	if (
+		shift
+		and shift.user == frappe.session.user
+		and shift.docstatus == 1
+		and shift.status == "Open"
+		and shift.pos_profile == doc.get("pos_profile")
+	):
+		return
+
+	log.record(
+		action=ACTION_SELL_BELOW_MINIMUM_PRICE,
+		result=log.RESULT_DENIED,
+		reference=doc.get("name"),
+		pos_profile=shift.pos_profile if shift else None,
+		survive_rollback=True,
+	)
+	frappe.throw(
+		_("A sale below the minimum price needs your own open shift on this till."),
+		title=_("Authorization Required"),
+	)
 
 
 def _lines_from_doc(doc) -> list:
@@ -112,5 +150,7 @@ register(
 		applies=_applies,
 		binding=_binding,
 		covers=_covers,
+		verify=_verify_till,
+		describe=lambda binding: json.dumps(binding["lines"]),
 	)
 )
