@@ -24,6 +24,16 @@ export function buildAuthorizationSummary(state = {}, { formatAmount = formatCur
 		});
 	}
 
+	if (context.lines?.length) {
+		rows.push({
+			key: "lines",
+			label: t("Below minimum price, per stock unit"),
+			value: context.lines
+				.map((line) => `${line.item_code} (${formatAmount(line.shortfall)})`)
+				.join(", "),
+		});
+	}
+
 	if (context.journal_entry) {
 		rows.push({ key: "journal_entry", label: t("Journal Entry"), value: String(context.journal_entry) });
 	}

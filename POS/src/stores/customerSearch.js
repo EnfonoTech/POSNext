@@ -230,6 +230,17 @@ export const useCustomerSearchStore = defineStore("customerSearch", () => {
 				});
 				const delta = response?.message || response || [];
 
+				// A forced reload is the whole list: drop what the till may no longer sell to
+				// (customer group rules changed, customer deleted)
+				if (forceReload && delta.length > 0) {
+					const listed = new Set(delta.map((c) => c.name));
+					const gone = allCustomers.value.filter((c) => !listed.has(c.name)).map((c) => c.name);
+					if (gone.length) {
+						allCustomers.value = allCustomers.value.filter((c) => listed.has(c.name));
+						await offlineWorker.deleteCustomers(gone);
+					}
+				}
+
 				if (delta.length > 0) {
 					const active = delta.filter((c) => !c.disabled);
 					const disabled = delta.filter((c) => c.disabled);

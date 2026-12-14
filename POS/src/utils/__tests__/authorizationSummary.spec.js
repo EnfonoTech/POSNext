@@ -27,6 +27,15 @@ describe("buildAuthorizationSummary", () => {
 		});
 	});
 
+	it("lists the items below minimum with their shortfall", () => {
+		const rows = build({
+			action: "Sell Below Minimum Price",
+			context: { lines: [{ item_code: "SOAP", shortfall: 1 }, { item_code: "PEN", shortfall: 0.5 }] },
+		});
+
+		expect(byKey(rows).lines).toBe("SOAP (EGP 1.00), PEN (EGP 0.50)");
+	});
+
 	it("prefers an explicit actionLabel over the registry action name", () => {
 		const rows = build({
 			action: "Sales Invoice Return",

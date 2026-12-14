@@ -11,6 +11,7 @@
  * Performance improvement: ~300-500ms faster initial load
  */
 
+import { rememberRules } from "@/utils/posRules";
 import { call } from "@/utils/apiWrapper";
 import { logger } from "@/utils/logger";
 import { defineStore } from "pinia";
@@ -58,6 +59,7 @@ export const useBootstrapStore = defineStore("bootstrap", () => {
 
 			if (result?.success) {
 				data.value = result;
+				rememberRules(result.pos_rules);
 				loaded.value = true;
 				log.success("Bootstrap data loaded", {
 					hasShift: !!result.shift,
@@ -73,6 +75,23 @@ export const useBootstrapStore = defineStore("bootstrap", () => {
 			return null;
 		} finally {
 			loading.value = false;
+		}
+	}
+
+	/**
+	 * Fetch again after the till changed (shift opened) or on manual refresh, so approval
+	 * rules and till rules follow the open shift. Keeps what it has when the call fails.
+	 */
+	async function refresh() {
+		try {
+			const result = await call("pos_next.api.bootstrap.get_initial_data", {});
+			if (result?.success) {
+				data.value = result;
+				loaded.value = true;
+				rememberRules(result.pos_rules);
+			}
+		} catch (err) {
+			log.warn("Failed to refresh bootstrap data", err);
 		}
 	}
 
@@ -160,6 +179,7 @@ export const useBootstrapStore = defineStore("bootstrap", () => {
 
 		// Actions
 		loadInitialData,
+		refresh,
 		getPreloadedLocale,
 		getPreloadedShift,
 		getPreloadedPOSProfile,

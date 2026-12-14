@@ -1178,7 +1178,9 @@
 import { Button, Dialog, FeatherIcon, Input } from "frappe-ui";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
+import { isAuthorizationError, useAuthorization } from "../composables/useAuthorization";
 import { useShift, shiftState } from "../composables/useShift";
+import { parseError } from "../utils/errorHandler";
 import { useFormatters } from "../composables/useFormatters";
 import { useToast } from "../composables/useToast";
 import { usePOSSettingsStore } from "../stores/posSettings";
@@ -1206,6 +1208,7 @@ const open = computed({
 });
 
 const { getClosingShiftData, submitClosingShift } = useShift();
+const { requireAuthorization } = useAuthorization();
 const { formatCurrency, formatQuantity, formatDateTime, formatTime } = useFormatters();
 const { showSuccess, showWarning } = useToast();
 const posSettingsStore = usePOSSettingsStore();
@@ -1336,8 +1339,17 @@ async function submitClosing() {
 			});
 		}
 
-		// Submit to server
-		const result = await submitResource.submit({ closing_shift: closingData.value });
+		const grant = await requireAuthorization("Close POS Shift", {
+			pos_profile: closingData.value.pos_profile,
+			pos_opening_shift: closingData.value.pos_opening_shift,
+			actionLabel: __("Close POS Shift"),
+		});
+		if (!grant) return; // approval cancelled: the shift stays open
+
+		// Submit to server. A new grant each attempt, so a failed close can be retried
+		const result = await submitResource.submit({
+			closing_shift: { ...closingData.value, authorization_token: grant.grant_token },
+		});
 		const closingShiftName = result?.name ?? submitResource.data?.name;
 		if (closingShiftName) {
 			try {
@@ -1366,7 +1378,9 @@ async function submitClosing() {
 		}
 	} catch (error) {
 		console.error("Error submitting closing shift:", error);
-		errorMessage.value = "Failed to close shift. Please verify all amounts and try again.";
+		errorMessage.value = isAuthorizationError(error)
+			? parseError(error).message
+			: "Failed to close shift. Please verify all amounts and try again.";
 	}
 }
 
