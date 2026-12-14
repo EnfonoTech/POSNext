@@ -1994,3 +1994,5 @@ Points applied: {0}. Please pay remaining {1} with {2},تم خصم النقاط:
 "Install {0}","تثبيت {0}",""
 "Built on POS Next (AGPL-3.0)","مبني على POS Next (رخصة AGPL-3.0)",""
 "Source code","الشيفرة المصدرية",""
+"Close POS Shift","إغلاق وردية نقطة البيع",""
+"Sell Below Minimum Price","البيع بأقل من الحد الأدنى للسعر",""

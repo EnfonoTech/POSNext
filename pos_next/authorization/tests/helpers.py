@@ -88,3 +88,9 @@ def make_rule(action: str, approvers: list[dict], **kwargs) -> object:
 	)
 	rule.insert(ignore_permissions=True)
 	return rule
+
+
+def make_unmigrated_rule(action: str) -> None:
+	"""A rule for a shipped action, also on a site whose Select options are not migrated yet."""
+	rule = make_rule(DUMMY_ACTION, [{"approver_type": "User", "user": "Administrator"}])
+	frappe.db.set_value("POS Authorization Rule", rule.name, "action", action)

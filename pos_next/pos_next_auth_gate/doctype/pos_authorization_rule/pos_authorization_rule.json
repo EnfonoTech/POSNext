@@ -21,7 +21,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Action",
-   "options": "Sales Invoice Return\nSales Return Without Invoice\nVoid POS Expense",
+   "options": "Sales Invoice Return\nSales Return Without Invoice\nVoid POS Expense\nClose POS Shift\nSell Below Minimum Price",
    "reqd": 1
   },
   {
@@ -64,7 +64,7 @@
   }
  ],
  "links": [],
- "modified": "2026-09-24 00:00:00.000000",
+ "modified": "2026-12-14 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "POS Next Auth Gate",
  "name": "POS Authorization Rule",
