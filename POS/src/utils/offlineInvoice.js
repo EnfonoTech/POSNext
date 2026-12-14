@@ -1,3 +1,19 @@
+import { roundCurrency } from "@/utils/currency"
+
+/**
+ * Bill discount of a queued sale. Rows queued before discount_amount was stored
+ * only have total_discount, which is the line discounts plus the bill discount.
+ */
+export function billDiscountOf(invoiceData) {
+	if (invoiceData.discount_amount !== undefined) return invoiceData.discount_amount
+
+	const lineDiscounts = (invoiceData.items || []).reduce(
+		(sum, item) => sum + (item.discount_amount || 0),
+		0,
+	)
+	return Math.max(roundCurrency((invoiceData.total_discount || 0) - lineDiscounts), 0)
+}
+
 /**
  * The payload of a checkout made while offline. It is queued in IndexedDB and
  * later posted to submit_invoice as is, so any invoice field the online submit
@@ -28,6 +44,6 @@ export function buildOfflineInvoice(cart, { company, customer, paymentData, edit
 
 /** Put a queued sale's bill discount back on the cart when it is edited. */
 export function restoreBillDiscount(cart, invoiceData) {
-	cart.additionalDiscount = invoiceData.discount_amount || 0
+	cart.additionalDiscount = billDiscountOf(invoiceData)
 	cart.rebuildIncrementalCache()
 }

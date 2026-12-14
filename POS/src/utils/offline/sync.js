@@ -1,6 +1,7 @@
 import { call } from "@/utils/apiWrapper";
 import { logger } from "@/utils/logger";
 import { CoalescingMutex } from "@/utils/mutex";
+import { billDiscountOf } from "@/utils/offlineInvoice";
 import { db, getSetting, setSetting } from "./db";
 import { offlineState } from "./offlineState";
 import { removeOfflineReceiptPayload } from "./offlineReceiptCache";
@@ -287,6 +288,7 @@ const stringifyPricingRules = (value) => {
 const normalizeInvoiceForSync = (invoiceData, offlineId) => ({
 	...invoiceData,
 	offline_id: offlineId || invoiceData.offline_id,
+	discount_amount: billDiscountOf(invoiceData),
 	items: invoiceData.items?.map((item) => ({
 		...item,
 		qty: item.qty || item.quantity || 1,
