@@ -21,6 +21,8 @@ import secrets
 import frappe
 from frappe.utils import cint, flt
 
+from pos_next.authorization import registry
+
 SETTINGS_DOCTYPE = "POS Authorization Settings"
 
 GRANT_TTL = 15 * 60
@@ -102,7 +104,9 @@ def consume(token: str, action_name: str, binding: dict, reference: str | None =
 	if consumed_by is not None and consumed_by != reference:
 		return None
 
-	if not binding_matches(grant.get("binding") or {}, binding or {}):
+	action = registry.get(action_name)
+	matches = (action and action.covers) or binding_matches
+	if not matches(grant.get("binding") or {}, binding or {}):
 		return None
 
 	grant["consumed_by"] = reference

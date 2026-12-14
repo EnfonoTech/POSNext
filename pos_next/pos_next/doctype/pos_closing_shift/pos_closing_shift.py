@@ -12,6 +12,9 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
+from pos_next.authorization import grants
+from pos_next.authorization.gate import FIELD_AUTHORIZED_AT, FIELD_AUTHORIZED_BY, TOKEN_FLAG
+
 
 def get_base_value(doc, fieldname, base_fieldname=None, conversion_rate=None):
 	"""Return the value for a field in company currency."""
@@ -58,11 +61,16 @@ class POSClosingShift(Document):
 				title=_("Invalid Period"),
 			)
 
-		if frappe.db.get_value("POS Opening Shift", self.pos_opening_shift, "status") != "Open":
+		opening_shift = frappe.db.get_value(
+			"POS Opening Shift", self.pos_opening_shift, ["status", "pos_profile"], as_dict=True
+		)
+		if not opening_shift or opening_shift.status != "Open":
 			frappe.throw(
 				_("Selected POS Opening Shift should be open."),
 				title=_("Invalid Opening Entry"),
 			)
+		# the till's authorization rule is chosen by this, so the request is not believed
+		self.pos_profile = opening_shift.pos_profile
 		self.update_payment_reconciliation()
 
 	def update_payment_reconciliation(self):
@@ -720,10 +728,29 @@ def make_closing_shift_from_opening(opening_shift):
 @frappe.whitelist()
 def submit_closing_shift(closing_shift):
 	closing_shift = json.loads(closing_shift)
+	token = closing_shift.pop("authorization_token", None)
 	closing_shift_doc = frappe.get_doc(closing_shift)
+	# only the gate names an approver
+	closing_shift_doc.set(FIELD_AUTHORIZED_BY, None)
+	closing_shift_doc.set(FIELD_AUTHORIZED_AT, None)
 	closing_shift_doc.flags.ignore_permissions = True
-	closing_shift_doc.save()
-	closing_shift_doc.submit()
+	closing_shift_doc.flags[TOKEN_FLAG] = token
+
+	# a grant spent on a shift that had already closed must stay spent
+	was_closed = bool(
+		closing_shift_doc.get("name")
+		and frappe.db.exists(
+			"POS Closing Shift", {"name": closing_shift_doc.name, "docstatus": ("!=", 0)}
+		)
+	)
+	try:
+		closing_shift_doc.save()
+		closing_shift_doc.submit()
+	except Exception:
+		# Redis does not roll back with the database: free the grant for the retry
+		if not was_closed:
+			grants.release(token, closing_shift_doc.get("name"))
+		raise
 	return closing_shift_doc.name
 
 

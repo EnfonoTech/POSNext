@@ -123,6 +123,7 @@
 
 <script setup>
 import { useAuthorizationDialog } from "@/composables/useAuthorization";
+import { usePOSShiftStore } from "@/stores/posShift";
 import { isRateLimitError } from "@/utils/authorizationError";
 import { buildAuthorizationSummary } from "@/utils/authorizationSummary";
 import { computed, nextTick, ref, watch } from "vue";
@@ -145,7 +146,11 @@ const loading = ref(false);
 const verifying = ref(false);
 const pinInput = ref(null);
 const pinLength = ref(getPinLength());
-const summaryRows = computed(() => buildAuthorizationSummary(state));
+const shiftStore = usePOSShiftStore();
+// shortfalls are in company currency
+const summaryRows = computed(() =>
+	buildAuthorizationSummary(state, { companyCurrency: shiftStore.companyCurrency })
+);
 
 const canApprove = computed(
 	() => Boolean(approver.value) && pin.value.length === pinLength.value && !verifying.value

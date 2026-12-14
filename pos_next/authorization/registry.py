@@ -36,12 +36,27 @@ class Action:
 		them. Leave ``None`` for actions raised from the cart, before a document exists.
 	:param applies: ``(doc) -> bool``. For document-triggered actions, whether this action
 		fires for this particular document. ``None`` means "always, for this doctype".
+	:param covers: ``(approved: dict, actual: dict) -> bool``. For a binding that equality
+		cannot judge: whether the approval covers the act. ``None`` means
+		:func:`pos_next.authorization.grants.binding_matches`.
+	:param verify: ``(doc) -> None``. Throws when the document misstates what the rule is
+		chosen by. Runs before the rule is resolved.
+	:param approver_may_act: An approver of the rule, signed in as themselves, needs no
+		grant on another user's document; on their own only when the rule allows self-approval.
+	:param is_own: ``(context) -> bool``. Whether the act is on the session user's own work,
+		for ``approver_may_act``. ``None`` means it always is.
+	:param describe: ``(binding) -> str``. What was approved, for the authorization log.
 	"""
 
 	name: str
 	binding: Callable[[dict], dict]
 	doctype: str | None = None
 	applies: Callable[..., bool] | None = None
+	covers: Callable[[dict, dict], bool] | None = None
+	verify: Callable[..., None] | None = None
+	approver_may_act: bool = False
+	is_own: Callable[[dict], bool] | None = None
+	describe: Callable[[dict], str] | None = None
 
 
 _ACTIONS: dict[str, Action] = {}

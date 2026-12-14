@@ -14,7 +14,8 @@
   "approver",
   "section_break_context",
   "reference",
-  "pos_profile"
+  "pos_profile",
+  "details"
  ],
  "fields": [
   {
@@ -84,12 +85,19 @@
    "label": "POS Profile",
    "options": "POS Profile",
    "read_only": 1
+  },
+  {
+   "description": "What was approved",
+   "fieldname": "details",
+   "fieldtype": "Small Text",
+   "label": "Details",
+   "read_only": 1
   }
  ],
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-08-10 00:00:00.000000",
+ "modified": "2026-12-14 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "POS Next Auth Gate",
  "name": "POS Authorization Log",

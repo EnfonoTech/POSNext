@@ -35,6 +35,7 @@ def record(
 	reference: str | None = None,
 	pos_profile: str | None = None,
 	requested_by: str | None = None,
+	details: str | None = None,
 	survive_rollback: bool = False,
 ) -> None:
 	"""Write one audit row. Never raises — auditing must not break the till."""
@@ -47,6 +48,7 @@ def record(
 		"result": result,
 		"reference": reference,
 		"pos_profile": pos_profile,
+		"details": details,
 	}
 
 	if survive_rollback:

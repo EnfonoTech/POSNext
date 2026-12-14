@@ -1150,6 +1150,7 @@ import { cleanupUserSession } from "@/utils/sessionCleanup";
 import { offlineWorker } from "@/utils/offline/workerClient";
 import { deductCachedBatchQty } from "@/utils/offline/items";
 import { cacheOfflineReceiptPayload } from "@/utils/offline/offlineReceiptCache";
+import { buildOfflineInvoice, restoreBillDiscount } from "@/utils/offlineInvoice";
 import { cacheInvoiceHistory, getCachedInvoiceHistory } from "@/utils/offline/sync";
 import {
 	hydrateLocalOnlyInvoice,
@@ -1176,6 +1177,15 @@ import { usePOSShiftStore } from "@/stores/posShift";
 import { usePOSSyncStore } from "@/stores/posSync";
 import { usePOSUIStore } from "@/stores/posUI";
 import { useBootstrapStore } from "@/stores/bootstrap";
+import { useAuthorization } from "@/composables/useAuthorization";
+import { retryAfterRefusal } from "@/utils/authorizationError";
+import {
+	approvePrice,
+	offlineBreaches,
+	offlineDiscountRatio,
+	siteTime,
+	tillRules,
+} from "@/utils/posRules";
 import { logger } from "@/utils/logger";
 import { canCloseShiftWithPendingExpenses } from "@/utils/shiftGuards";
 import { shouldValidateItemStock } from "@/utils/stockValidator";
@@ -1191,6 +1201,7 @@ const itemStore = useItemSearchStore();
 const stockStore = useStockStore();
 const customerSearchStore = useCustomerSearchStore();
 const bootstrapStore = useBootstrapStore();
+const { requireAuthorization } = useAuthorization();
 // Note: settingsStore is an alias to posSettingsStore (same Pinia store singleton)
 const settingsStore = posSettingsStore;
 
@@ -1968,6 +1979,9 @@ async function handleShiftOpened() {
 	uiStore.showOpenShiftDialog = false;
 	if (!shiftStore.currentProfile) return;
 
+	// Approval rules and till rules belong to the open shift's till
+	bootstrapStore.refresh();
+
 	cartStore.posProfile = shiftStore.profileName;
 	cartStore.posOpeningShift = shiftStore.currentShift?.name;
 
@@ -2218,6 +2232,15 @@ async function handleErrorRetry() {
 	}
 }
 
+function approveSalePrice(invoice) {
+	return approvePrice(invoice, {
+		rules: bootstrapStore.data?.pos_rules,
+		call,
+		requireAuthorization,
+		label: __("Sell Below Minimum Price"),
+	});
+}
+
 async function handlePaymentCompleted(paymentData) {
 	try {
 		const customerValue = cartStore.customer?.name || cartStore.customer;
@@ -2261,28 +2284,36 @@ async function handlePaymentCompleted(paymentData) {
 		const draftIdToDelete = cartStore.currentDraftId;
 
 		if (offlineStore.isOffline) {
-			// Use the same item transformation as online flow for consistency
-			// This ensures rate, discount_percentage, discount_amount, and pricing_rules
-			// are all correctly formatted for ERPNext
-			const preparedItems = cartStore.formatItemsForSubmission(cartStore.invoiceItems);
-
-			const invoiceData = {
-				pos_profile: cartStore.posProfile,
-				posa_pos_opening_shift: cartStore.posOpeningShift,
+			const invoiceData = buildOfflineInvoice(cartStore, {
 				company: shiftStore.profileCompany,
 				customer: customerValue || shiftStore.profileCustomer,
-				items: preparedItems,
-				payments: JSON.parse(JSON.stringify(cartStore.payments)),
-				sales_team: JSON.parse(JSON.stringify(cartStore.salesTeam || [])),
-				grand_total: cartStore.grandTotal,
-				total_tax: cartStore.totalTax,
-				total_discount: cartStore.totalDiscount,
-				write_off_amount: paymentData.write_off_amount || 0,
-				change_amount: paymentData.change_amount || 0,
-				is_credit_sale: paymentData.is_credit_sale ? 1 : 0,
-				receivable_account: paymentData.receivable_account || null,
-				edited_from: editingOfflineContext?.originalOfflineId || null,
-			};
+				paymentData,
+				editedFrom: editingOfflineContext?.originalOfflineId,
+			});
+			invoiceData.fateh_sale_time = siteTime();
+			const preparedItems = invoiceData.items;
+
+			// No supervisor can approve offline: refuse before anything is queued
+			const belowMinimum = offlineBreaches(
+				preparedItems,
+				offlineDiscountRatio({
+					discount: cartStore.additionalDiscount,
+					applyOn: shiftStore.currentProfile?.apply_discount_on,
+					grandTotal: cartStore.grandTotal,
+					items: cartStore.invoiceItems,
+				}),
+				tillRules(bootstrapStore.data?.pos_rules).min_prices
+			);
+			if (belowMinimum.length) {
+				uiStore.showPaymentDialog = false;
+				uiStore.showError(
+					__("Below Minimum Price"),
+					__("These items are below the minimum price and cannot be approved offline: {0}", [
+						belowMinimum.join(", "),
+					])
+				);
+				return;
+			}
 
 			// Save to the offline queue first so we can use the worker's
 			// canonical pos_offline_<uuid> id as the cache key — keeping
@@ -2394,10 +2425,15 @@ async function handlePaymentCompleted(paymentData) {
 			const soldItemCodes = cartStore.invoiceItems.map((item) => item.item_code);
 			const soldBatches = cartStore.invoiceItems.filter((item) => item.batch_no);
 
-			const result = await cartStore.submitInvoice({
-				isCreditSale: Boolean(paymentData.is_credit_sale),
-				receivableAccount: paymentData.receivable_account || null,
-			});
+			const result = await retryAfterRefusal(
+				() =>
+					cartStore.submitInvoice({
+						isCreditSale: Boolean(paymentData.is_credit_sale),
+						receivableAccount: paymentData.receivable_account || null,
+						approve: approveSalePrice,
+					}),
+				bootstrapStore.refresh
+			);
 
 			if (result) {
 				uiStore.clearLastOfflinePrintDoc();
@@ -2826,6 +2862,7 @@ async function handleRefresh() {
 
 		// Refresh items, customers, and stock in parallel
 		await Promise.all([
+			bootstrapStore.refresh(),
 			// Refresh items from server (force server fetch)
 			itemStore.loadAllItems(shiftStore.profileName, true),
 			// Refresh customers from server (force reload)
@@ -2947,6 +2984,7 @@ async function handleEditOfflineInvoice(invoice) {
 				);
 			}
 		}
+		restoreBillDiscount(cartStore, invoiceData);
 
 		// Initialize cart hash for the loaded cart so watchers work correctly
 		previousCartHash = computeCartHash();

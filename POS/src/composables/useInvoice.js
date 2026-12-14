@@ -1001,7 +1001,8 @@ export function useInvoice() {
 		deliveryDate = null,
 		writeOffAmount = 0,
 		isCreditSale = false,
-		receivableAccount = null
+		receivableAccount = null,
+		approve = null
 	) {
 		/**
 		 * Two-step submission process with mutex protection:
@@ -1016,6 +1017,7 @@ export function useInvoice() {
 		 * @param {string} targetDoctype - The document type to create (Sales Invoice or Sales Order)
 		 * @param {string|null} deliveryDate - Delivery date for Sales Orders
 		 * @param {number} writeOffAmount - Amount to write off (small remaining balances)
+		 * @param {Function|null} approve - (invoiceData) => {token} or null to abort; runs before the draft
 		 */
 		return await submitMutex.withLock(async () => {
 			// Check if already submitting (belt and suspenders with mutex)
@@ -1065,6 +1067,13 @@ export function useInvoice() {
 					}));
 				}
 
+				// Supervisor approval (if any) before anything is saved, so a cancel leaves no draft
+				let approval = null;
+				if (approve && targetDoctype === "Sales Invoice") {
+					approval = await approve(invoiceData);
+					if (!approval) return null;
+				}
+
 				const draftInvoice = await updateInvoiceResource.submit({
 					data: invoiceData,
 				});
@@ -1091,6 +1100,10 @@ export function useInvoice() {
 								}))
 							: [],
 				};
+
+				if (approval?.token) {
+					submitData.authorization_token = approval.token;
+				}
 
 				if (redeemedCustomerCredit > 0 && customerCreditDict.length > 0) {
 					submitData.redeemed_customer_credit = redeemedCustomerCredit;

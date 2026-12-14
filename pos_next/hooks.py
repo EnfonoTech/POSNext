@@ -204,6 +204,7 @@ doc_events = {
 		"after_insert": "pos_next.realtime_events.emit_invoice_created_event",
 	},
 	"POS Profile": {"on_update": "pos_next.realtime_events.emit_pos_profile_updated_event"},
+	"POS Closing Shift": {"before_submit": "pos_next.authorization.gate.enforce_document"},
 	"Sales Person": {
 		"validate": "pos_next.pos_next.utils.sales_person_commission.validate_sales_person_commission_tables"
 	},

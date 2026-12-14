@@ -83,8 +83,10 @@ export function useAuthorization() {
  */
 export function useAuthorizationDialog() {
 	async function loadAuthorizers() {
+		const request = state.resolve;
+		let authorizers;
 		try {
-			return await call(promoApi.getAuthorizers(), {
+			authorizers = await call(promoApi.getAuthorizers(), {
 				action: state.action,
 				pos_profile: state.context?.pos_profile,
 				context: JSON.stringify(state.context || {}),
@@ -92,6 +94,21 @@ export function useAuthorizationDialog() {
 		} catch (error) {
 			log.error("Failed to load authorizers", error);
 			return [];
+		}
+		if (!authorizers?.length) await releaseIfRuleGone(request);
+		return authorizers || [];
+	}
+
+	/**
+	 * No approver may mean the rule was removed after the till loaded. Then close the
+	 * dialog and let the flow go on without a grant; the server still decides.
+	 */
+	async function releaseIfRuleGone(request) {
+		const bootstrap = useBootstrapStore();
+		await bootstrap.refresh();
+		const gone = !bootstrap.data?.authorization_policy?.[state.action];
+		if (gone && state.resolve === request) {
+			settle({ grant_token: null, required: false });
 		}
 	}
 

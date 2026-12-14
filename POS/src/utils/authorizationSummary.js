@@ -5,7 +5,10 @@ function t(text) {
 	return typeof translate === "function" ? translate(text) : text;
 }
 
-export function buildAuthorizationSummary(state = {}, { formatAmount = formatCurrency } = {}) {
+export function buildAuthorizationSummary(
+	state = {},
+	{ formatAmount = formatCurrency, companyCurrency } = {},
+) {
 	const context = state.context || {};
 	const rows = [];
 
@@ -21,6 +24,16 @@ export function buildAuthorizationSummary(state = {}, { formatAmount = formatCur
 			key: "amount",
 			label: context.amountLabel ? t(context.amountLabel) : t("Refund Amount"),
 			value: formatAmount(amount, context.currency),
+		});
+	}
+
+	if (context.lines?.length) {
+		rows.push({
+			key: "lines",
+			label: t("Below minimum price, per stock unit"),
+			value: context.lines
+				.map((line) => `${line.item_code} (${formatAmount(line.shortfall, companyCurrency)})`)
+				.join(", "),
 		});
 	}
 

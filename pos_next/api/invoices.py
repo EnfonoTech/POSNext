@@ -1612,7 +1612,9 @@ def submit_invoice(invoice=None, data=None):
 
 		# Get or create invoice
 		if not invoice_name or not frappe.db.exists(doctype, invoice_name):
-			created = update_invoice(json.dumps(invoice))
+			# the draft's first save must already know it is an offline sale
+			draft = {**invoice, "offline_id": offline_id} if offline_id else invoice
+			created = update_invoice(json.dumps(draft))
 			if not created or not isinstance(created, dict):
 				frappe.throw(_("Failed to create invoice draft"))
 			invoice_name = created.get("name")

@@ -27,6 +27,24 @@ describe("buildAuthorizationSummary", () => {
 		});
 	});
 
+	it("formats the shortfall in the company currency, the amount in the invoice's", () => {
+		const rows = buildAuthorizationSummary(
+			{ context: { amount: 5, currency: "USD", lines: [{ item_code: "SOAP", shortfall: 1 }] } },
+			{ companyCurrency: "SAR", formatAmount: (value, currency) => `${currency} ${value}` },
+		);
+
+		expect(byKey(rows)).toMatchObject({ amount: "USD 5", lines: "SOAP (SAR 1)" });
+	});
+
+	it("lists the items below minimum with their shortfall", () => {
+		const rows = build({
+			action: "Sell Below Minimum Price",
+			context: { lines: [{ item_code: "SOAP", shortfall: 1 }, { item_code: "PEN", shortfall: 0.5 }] },
+		});
+
+		expect(byKey(rows).lines).toBe("SOAP (EGP 1.00), PEN (EGP 0.50)");
+	});
+
 	it("prefers an explicit actionLabel over the registry action name", () => {
 		const rows = build({
 			action: "Sales Invoice Return",

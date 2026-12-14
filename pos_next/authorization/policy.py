@@ -106,6 +106,11 @@ def is_approver(rule, user: str, context: dict | None = None) -> bool:
 	if not rule.get("allow_self_approval") and user == frappe.session.user:
 		return False
 
+	return is_listed_approver(rule, user, context)
+
+
+def is_listed_approver(rule, user: str, context: dict | None = None) -> bool:
+	"""Whether a row of ``rule`` admits ``user``, the self-approval setting aside."""
 	return user in eligible_approvers(rule, context)
 
 
