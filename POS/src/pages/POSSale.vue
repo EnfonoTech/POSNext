@@ -1150,6 +1150,7 @@ import { cleanupUserSession } from "@/utils/sessionCleanup";
 import { offlineWorker } from "@/utils/offline/workerClient";
 import { deductCachedBatchQty } from "@/utils/offline/items";
 import { cacheOfflineReceiptPayload } from "@/utils/offline/offlineReceiptCache";
+import { buildOfflineInvoice, restoreBillDiscount } from "@/utils/offlineInvoice";
 import { cacheInvoiceHistory, getCachedInvoiceHistory } from "@/utils/offline/sync";
 import {
 	hydrateLocalOnlyInvoice,
@@ -2261,28 +2262,13 @@ async function handlePaymentCompleted(paymentData) {
 		const draftIdToDelete = cartStore.currentDraftId;
 
 		if (offlineStore.isOffline) {
-			// Use the same item transformation as online flow for consistency
-			// This ensures rate, discount_percentage, discount_amount, and pricing_rules
-			// are all correctly formatted for ERPNext
-			const preparedItems = cartStore.formatItemsForSubmission(cartStore.invoiceItems);
-
-			const invoiceData = {
-				pos_profile: cartStore.posProfile,
-				posa_pos_opening_shift: cartStore.posOpeningShift,
+			const invoiceData = buildOfflineInvoice(cartStore, {
 				company: shiftStore.profileCompany,
 				customer: customerValue || shiftStore.profileCustomer,
-				items: preparedItems,
-				payments: JSON.parse(JSON.stringify(cartStore.payments)),
-				sales_team: JSON.parse(JSON.stringify(cartStore.salesTeam || [])),
-				grand_total: cartStore.grandTotal,
-				total_tax: cartStore.totalTax,
-				total_discount: cartStore.totalDiscount,
-				write_off_amount: paymentData.write_off_amount || 0,
-				change_amount: paymentData.change_amount || 0,
-				is_credit_sale: paymentData.is_credit_sale ? 1 : 0,
-				receivable_account: paymentData.receivable_account || null,
-				edited_from: editingOfflineContext?.originalOfflineId || null,
-			};
+				paymentData,
+				editedFrom: editingOfflineContext?.originalOfflineId,
+			});
+			const preparedItems = invoiceData.items;
 
 			// Save to the offline queue first so we can use the worker's
 			// canonical pos_offline_<uuid> id as the cache key — keeping
@@ -2947,6 +2933,7 @@ async function handleEditOfflineInvoice(invoice) {
 				);
 			}
 		}
+		restoreBillDiscount(cartStore, invoiceData);
 
 		// Initialize cart hash for the loaded cart so watchers work correctly
 		previousCartHash = computeCartHash();
