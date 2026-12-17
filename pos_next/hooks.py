@@ -99,7 +99,7 @@ fixtures = [
 # Installation
 # ------------
 
-# before_install = "pos_next.install.before_install"
+before_install = "pos_next.install.before_install"
 after_install = "pos_next.install.after_install"
 after_migrate = "pos_next.install.after_migrate"
 
