@@ -53,6 +53,24 @@ def ensure_custom_fields(quiet=False):
 		log_message("FatehPOS: POS Profile custom fields ensured", level="info")
 
 
+def before_install():
+	"""Stop the install when it would replace a `Branch Configuration` another app has records in.
+
+	Other apps ship a DocType of that name and Frappe keeps one per name, so the app synced last
+	replaces its fields and controller. An empty one is safe to replace.
+	"""
+	module = frappe.db.get_value("DocType", "Branch Configuration", "module")
+	if not module or module == "POS Next":
+		return
+	records = frappe.db.count("Branch Configuration")
+	if records:
+		frappe.throw(
+			frappe._(
+				"POS Next cannot be installed: Branch Configuration has {0} records from the module {1}, and installing would replace it."
+			).format(records, module)
+		)
+
+
 def after_install():
 	"""Hook that runs after app installation"""
 	try:
