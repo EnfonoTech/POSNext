@@ -2010,7 +2010,7 @@ import { getPaymentIcon } from "@/utils/payment";
 import { offlineWorker } from "@/utils/offline/workerClient";
 import { logger } from "@/utils/logger";
 import { Dialog, createResource, call } from "frappe-ui";
-import { computed, ref, watch, nextTick } from "vue";
+import { computed, ref, watch, nextTick, onBeforeUnmount } from "vue";
 import { useToast } from "@/composables/useToast";
 import { useLongPress } from "@/composables/useLongPress";
 import { usePaymentNumpad } from "@/composables/usePaymentNumpad";
@@ -3025,6 +3025,41 @@ function selectPaymentMethod(method) {
 	lastSelectedMethod.value = method;
 	log.debug("[PaymentDialog] Selected payment method:", method.mode_of_payment);
 }
+
+// Enfono: keyboard shortcuts while the payment window is open.
+// F2 = Cash, F3 = card / POS machine, F4 = Bank / transfer, F9 or Ctrl+Enter = complete payment.
+function findMethodFor(kind) {
+	const list = paymentMethods.value || [];
+	const name = (m) => (m.mode_of_payment || "").toLowerCase();
+	if (kind === "cash") return list.find((m) => name(m) === "cash") || list.find((m) => name(m).includes("cash") || m.type?.toLowerCase() === "cash");
+	if (kind === "card") return list.find((m) => name(m).startsWith("pos") || name(m).includes("card") || name(m).includes("mada"));
+	if (kind === "bank") return list.find((m) => name(m).includes("bank") || name(m).includes("transfer") || m.type?.toLowerCase() === "bank");
+}
+function onPaymentShortcut(e) {
+	if (!show.value) return;
+	const kinds = { F2: "cash", F3: "card", F4: "bank" };
+	if (kinds[e.key]) {
+		const m = findMethodFor(kinds[e.key]);
+		if (m) {
+			e.preventDefault();
+			selectPaymentMethod(m);
+		}
+	} else if (e.key === "F9" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
+		if (canComplete.value) {
+			e.preventDefault();
+			completePayment();
+		}
+	}
+}
+watch(
+	show,
+	(open) => {
+		if (open) window.addEventListener("keydown", onPaymentShortcut);
+		else window.removeEventListener("keydown", onPaymentShortcut);
+	},
+	{ immediate: true }
+);
+onBeforeUnmount(() => window.removeEventListener("keydown", onPaymentShortcut));
 
 // "Pay on Receivable Account": choose the account that holds the unpaid balance (the
 // invoice's debit_to). It's a destination, not a tendered amount — the outstanding is
