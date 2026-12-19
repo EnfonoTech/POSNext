@@ -20,6 +20,10 @@ def get_branding_config():
 	Get branding configuration with encryption
 	Returns obfuscated branding data for frontend use
 	"""
+	# Enfono fork: a site can switch the "Powered by" footer off with `bench --site <site> set-config hide_pos_branding 1`
+	if frappe.conf.get("hide_pos_branding"):
+		return {"_hide": True}
+
 	try:
 		# Check if doctype exists and get config
 		if not frappe.db.exists("DocType", "BrainWise Branding"):

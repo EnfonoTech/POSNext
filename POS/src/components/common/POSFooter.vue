@@ -1,5 +1,6 @@
 <template>
 	<div
+		v-if="!hidden"
 		ref="footerRoot"
 		:class="footerClass"
 		:style="footerStyle"
@@ -33,6 +34,8 @@ const footerLink = ref("https://nexus.brainwise.me");
 const footerRoot = ref(null);
 const config = ref({});
 const serverValidationEnabled = ref(true);
+// Enfono fork: the site setting hide_pos_branding turns the footer off (no footer, no integrity checks)
+const hidden = ref(false);
 
 // Dynamic class and style to prevent easy CSS targeting
 const componentId = Math.random().toString(36).substring(7);
@@ -70,6 +73,11 @@ let validationTimer = null;
 const loadBrandingConfig = async () => {
 	try {
 		const response = await call("pos_next.api.branding.get_branding_config");
+
+		if (response && response._hide) {
+			hidden.value = true;
+			return;
+		}
 
 		if (response) {
 			config.value = response;
@@ -324,6 +332,7 @@ const observeFooter = () => {
 onMounted(async () => {
 	// Load configuration from backend
 	await loadBrandingConfig();
+	if (hidden.value) return;
 
 	// Start integrity checks
 	const checkInterval = config.value._i || 10000;
