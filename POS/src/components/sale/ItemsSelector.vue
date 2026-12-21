@@ -1305,6 +1305,9 @@ function handleScroll(event) {
 }
 
 onMounted(() => {
+	// A barcode scanner types into the search box, so scan mode needs it focused
+	if (scannerEnabled.value) focusSearchInput();
+
 	// Items are now loaded automatically by setPosProfile() in the watcher
 	// This ensures item group filters are loaded BEFORE fetching items
 
