@@ -56,13 +56,20 @@ describe("useSearchInput scan mode", () => {
 		expect(api.autoAddEnabled.value).toBe(false);
 	});
 
-	it("does not treat a typed item name or short code as a barcode", async () => {
+	it("does not treat a typed item name or short number as a barcode", async () => {
 		const { itemStore, type } = setup();
 		type("tuna");
 		await vi.advanceTimersByTimeAsync(600);
-		type("001578");
+		type("12345");
 		await vi.advanceTimersByTimeAsync(600);
 		expect(itemStore.searchByBarcode).not.toHaveBeenCalled();
+	});
+
+	it("adds a 6-digit item code without Enter", async () => {
+		const { itemStore, type } = setup();
+		type("001578");
+		await vi.advanceTimersByTimeAsync(600);
+		expect(itemStore.searchByBarcode).toHaveBeenCalledWith("001578");
 	});
 
 	it("still auto-adds a full barcode without Enter", async () => {

@@ -2,7 +2,7 @@ import { ref, watch, nextTick, onUnmounted } from "vue";
 import { QueuedMutex } from "@/utils/mutex";
 
 const SCAN_MODE_KEY = "pos_scan_mode";
-const FULL_BARCODE = /^\d{8,}$/;
+const FULL_BARCODE = /^\d{6,}$/; // barcodes, and this shop's 6-digit item codes
 
 /**
  * Composable for search input, barcode scanning, and auto-add logic.
