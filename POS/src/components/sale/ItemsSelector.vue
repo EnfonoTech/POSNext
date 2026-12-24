@@ -1040,6 +1040,7 @@ const {
 	onItemFound: selectItem,
 	showWarning,
 	isAnyDialogOpen,
+	user: session.user,
 });
 
 // Keyboard-highlighted result: the parent's prop wins, else the search composable's

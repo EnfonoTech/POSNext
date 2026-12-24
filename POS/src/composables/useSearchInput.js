@@ -1,6 +1,15 @@
 import { computed, ref, watch, nextTick, onUnmounted } from "vue";
 import { QueuedMutex } from "@/utils/mutex";
 
+/** Whether this user left the scanner button on; off when nothing is stored. */
+function readScannerChoice(key) {
+	try {
+		return localStorage.getItem(key) === "1";
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Composable for search input, barcode scanning, and auto-add logic.
  *
@@ -24,12 +33,16 @@ import { QueuedMutex } from "@/utils/mutex";
  *        Component's selectItem(). Returns true if item was accepted.
  * @param {Object} options.showWarning        - useToast().showWarning
  * @param {import('vue').Ref<boolean>} options.isAnyDialogOpen
+ * @param {string|null} [options.user]        - Session user the scanner button is remembered for
  */
-export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialogOpen }) {
+export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialogOpen, user }) {
+	const scannerKey = `pos_next_barcode_scanner:${user || "guest"}`;
+	const scannerWasOn = readScannerChoice(scannerKey);
+
 	// --- Reactive state (exposed) ---
 	const searchInputRef = ref(null);
-	const scannerEnabled = ref(false);
-	const autoAddEnabled = ref(false);
+	const scannerEnabled = ref(scannerWasOn);
+	const autoAddEnabled = ref(scannerWasOn);
 	// Result highlighted with the arrow keys (-1 = none)
 	const highlightedIndex = ref(-1);
 	const highlightedCode = computed(
@@ -244,6 +257,31 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 		}
 	}
 
+	watch(
+		scannerEnabled,
+		(on) => {
+			try {
+				localStorage.setItem(scannerKey, on ? "1" : "0");
+			} catch {
+				// Storage blocked: the choice lasts for this session only
+			}
+		},
+		{ flush: "sync" }
+	);
+
+	// ---- Scans typed while the search box has no focus ----
+	// A USB scanner types into whatever has focus. Printing, a closed dialog or a click on the page takes the
+	// focus away, so the first character of a scan moves it back; the browser then types it into the box.
+	function catchStrayScan(event) {
+		if (!scannerEnabled.value || isAnyDialogOpen.value) return;
+		if (event.ctrlKey || event.metaKey || event.altKey) return;
+		if (event.key.length !== 1 || event.key === " ") return;
+		const active = document.activeElement;
+		if (active?.isContentEditable || active?.matches?.("input, textarea, select")) return;
+		searchInputRef.value?.focus();
+	}
+	document.addEventListener("keydown", catchStrayScan, true);
+
 	// ---- Dialog-close watcher ----
 	// Refocuses the search bar when all dialogs close (scanner/auto-add modes)
 	const stopDialogWatcher = watch(isAnyDialogOpen, (isOpen, wasOpen) => {
@@ -256,6 +294,7 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 	function cleanup() {
 		clearAutoSearchTimer();
 		stopDialogWatcher();
+		document.removeEventListener("keydown", catchStrayScan, true);
 	}
 
 	onUnmounted(cleanup);
