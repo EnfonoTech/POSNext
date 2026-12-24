@@ -463,12 +463,16 @@ function printViaIframe(fullHTML) {
 		const doPrint = () => {
 			if (printed) return;
 			printed = true;
+			const focusedBefore = document.activeElement;
 			try {
 				iframe.contentWindow.focus();
 				iframe.contentWindow.print();
 			} catch (e) {
 				log.error("iframe print failed:", e);
 			}
+			// The frame took the focus; without this the next barcode scan is typed into it and lost
+			window.focus();
+			focusedBefore?.focus?.();
 			setTimeout(() => iframe.remove(), 2000);
 			resolve(true);
 		};

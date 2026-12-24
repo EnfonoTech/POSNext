@@ -171,3 +171,30 @@ describe("invoices printed from a list payload (no pos_profile field)", () => {
 		expect(requestedFormat()).toBe(DEFAULT_FORMAT);
 	});
 });
+
+describe("focus after printing", () => {
+	it("gives the focus back to the field that had it, so the next scan is not lost", async () => {
+		const input = document.createElement("input");
+		document.body.appendChild(input);
+		input.focus();
+		const append = document.body.appendChild.bind(document.body);
+		const print = vi.fn();
+		const spy = vi.spyOn(document.body, "appendChild").mockImplementation((node) => {
+			const out = append(node);
+			if (node.id === "fp-print-frame") {
+				node.contentWindow.print = print;
+				// jsdom does not move the focus into a frame on contentWindow.focus(); browsers do
+				node.contentWindow.focus = () => {
+					node.tabIndex = -1;
+					node.focus();
+				};
+			}
+			return out;
+		});
+		await mod.printInvoice({ name: INVOICE, pos_profile: PROFILE, items: [{}] });
+		expect(print).toHaveBeenCalledOnce();
+		expect(document.activeElement).toBe(input);
+		spy.mockRestore();
+		input.remove();
+	});
+});
