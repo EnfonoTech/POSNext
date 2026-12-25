@@ -1,6 +1,9 @@
 import { ref, watch, nextTick, onUnmounted } from "vue";
 import { QueuedMutex } from "@/utils/mutex";
 
+const SCAN_MODE_KEY = "pos_scan_mode";
+const FULL_BARCODE = /^\d{6,}$/; // barcodes, and this shop's 6-digit item codes
+
 /**
  * Composable for search input, barcode scanning, and auto-add logic.
  *
@@ -26,8 +29,11 @@ import { QueuedMutex } from "@/utils/mutex";
 export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialogOpen }) {
 	// --- Reactive state (exposed) ---
 	const searchInputRef = ref(null);
-	const scannerEnabled = ref(false);
-	const autoAddEnabled = ref(false);
+	// Scan mode is on unless the cashier turned it off on this counter.
+	const scanDefault = localStorage.getItem(SCAN_MODE_KEY) !== "off";
+	const scannerEnabled = ref(scanDefault);
+	const autoAddEnabled = ref(scanDefault);
+	watch(autoAddEnabled, (on) => localStorage.setItem(SCAN_MODE_KEY, on ? "on" : "off"));
 
 	// --- Internal (non-reactive) ---
 	let autoSearchTimer = null;
@@ -111,7 +117,8 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 		clearAutoSearchTimer();
 
 		// Auto-add: after user stops typing for 500 ms, trigger barcode search
-		if (autoAddEnabled.value && value.trim().length > 0) {
+		// Only a full barcode: a typed name or short item code must stay a normal search.
+		if (autoAddEnabled.value && FULL_BARCODE.test(value.trim())) {
 			autoSearchTimer = setTimeout(() => {
 				const barcode =
 					searchInputRef.value?.value?.trim() || itemStore.searchTerm?.trim();

@@ -1249,6 +1249,34 @@ const canAccessShiftActions = computed(() => shiftStore.hasOpenShift);
 /** Desk link only for users with the Nexus POS Manager role (from bootstrap API). */
 const canSwitchToDesk = computed(() => Boolean(bootstrapStore.data?.can_switch_to_desk));
 
+// Esc goes back one step. Topmost popup first; the open-shift popup stays, a shift is needed.
+function escTargets() {
+	const flag = (obj, key) => [() => obj[key], () => (obj[key] = false)];
+	const local = (r) => [() => r.value, () => (r.value = false)];
+	return [
+		...["showSuccessDialog", "showErrorDialog", "showBatchSerialDialog", "showItemSelectionDialog",
+			"showCreateCustomerDialog", "showCustomerDialog", "showCouponDialog", "showOffersDialog",
+			"showPaymentDialog", "showDraftDialog", "showHistoryDialog", "showReturnDialog",
+			"showOfflineInvoicesDialog"].map((key) => flag(uiStore, key)),
+		...[showInvoiceDetail, showInvoiceManagement, showStockLookup, showDaySummary,
+			showPromotionManagement, showPOSSettings, showClearCacheDialog].map(local),
+		...["showCloseShiftDialog", "showClearCartDialog", "showLogoutDialog"].map((key) => flag(uiStore, key)),
+	];
+}
+
+function handleEscBack(event) {
+	if (event.key !== "Escape" || event.repeat) return;
+	const open = escTargets().filter(([isOpen]) => isOpen());
+	if (!open.length) return;
+	// A popup that closes itself on Esc has done so by the next tick; then there is nothing left to do.
+	setTimeout(() => {
+		if (open.every(([isOpen]) => isOpen())) open[0][1]();
+	}, 0);
+}
+
+onMounted(() => window.addEventListener("keydown", handleEscBack, true));
+onUnmounted(() => window.removeEventListener("keydown", handleEscBack, true));
+
 // Resize state
 let resizeState = null;
 let bodyStyleSnapshot = null;

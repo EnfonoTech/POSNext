@@ -373,7 +373,7 @@
 
 		<!-- Empty State - Only show when NOT loading and truly no items -->
 		<div
-			v-else-if="!loading && (!filteredItems || filteredItems.length === 0)"
+			v-else-if="!loading && (!displayedItems || displayedItems.length === 0)"
 			class="flex-1 flex items-center justify-center p-3"
 		>
 			<div class="text-center py-8">
@@ -391,7 +391,13 @@
 					/>
 				</svg>
 				<p
-					v-if="searchTerm || selectedFilterLabel"
+					v-if="showSearchPrompt"
+					class="mt-2 text-xs font-medium text-gray-700"
+				>
+					{{ __("Search or scan an item to start") }}
+				</p>
+				<p
+					v-else-if="searchTerm || selectedFilterLabel"
 					class="mt-2 text-xs font-medium text-gray-700"
 				>
 					<span v-if="searchTerm && selectedFilterLabel">{{
@@ -576,7 +582,7 @@
 				<!-- End of Results Indicator - Show on last page when no more data -->
 				<div
 					v-else-if="
-						filteredItems.length > 0 &&
+						displayedItems.length > 0 &&
 						!searchTerm &&
 						currentPage === totalPages &&
 						totalPages >= 1
@@ -880,7 +886,7 @@
 						<!-- End of Results Indicator Row - Show on last page when no more data -->
 						<tr
 							v-else-if="
-								filteredItems.length > 0 &&
+								displayedItems.length > 0 &&
 								!searchTerm &&
 								currentPage === totalPages &&
 								totalPages >= 1
@@ -1111,8 +1117,13 @@ const lastFilterSignature = ref("");
 
 // Computed paginated items — server fetches one page at a time,
 // so filteredItems already contains only the current page's items.
+// Search-only: with no search text and no brand/group filter the list stays
+// empty, so a stray click cannot pick an item (client request, 21 Dec 2026).
+const showSearchPrompt = computed(
+	() => !searchTerm.value?.trim() && !selectedFilterLabel.value,
+);
 const displayedItems = computed(() => {
-	if (!filteredItems.value) return [];
+	if (!filteredItems.value || showSearchPrompt.value) return [];
 	return filteredItems.value;
 });
 
@@ -1305,6 +1316,9 @@ function handleScroll(event) {
 }
 
 onMounted(() => {
+	// A barcode scanner types into the search box, so scan mode needs it focused
+	if (scannerEnabled.value) focusSearchInput();
+
 	// Items are now loaded automatically by setPosProfile() in the watcher
 	// This ensures item group filters are loaded BEFORE fetching items
 
