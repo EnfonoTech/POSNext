@@ -1126,7 +1126,7 @@
 											</svg>
 										</button>
 										<input
-											:value="formatQuantity(item.quantity)"
+											:value="quantityText(item)"
 											@click.stop
 											@input="updateQuantity(item, $event.target.value)"
 											@blur="handleQuantityBlur(item)"
@@ -2041,8 +2041,25 @@ function decrementQuantity(item) {
 }
 
 /**
+ * Text being typed in one quantity box, kept until the user leaves the box.
+ * "0" and "0." are steps on the way to 0.5, and a cart refresh must not
+ * rewrite "1." to "1" (1.05 would become 105).
+ */
+const quantityDraft = ref(null); // { item_code, uom, text }
+
+function draftFor(item) {
+	const draft = quantityDraft.value;
+	return draft && draft.item_code === item.item_code && draft.uom === item.uom ? draft : null;
+}
+
+function quantityText(item) {
+	return draftFor(item)?.text ?? formatQuantity(item.quantity);
+}
+
+/**
  * Update quantity from direct input (manual typing).
  * Allows any positive number during typing without rounding.
+ * Zero is not acted on here; handleQuantityBlur decides when typing is done.
  *
  * @param {Object} item - Cart item to update
  * @param {String} value - New quantity value from input
@@ -2052,13 +2069,12 @@ function updateQuantity(item, value) {
 	// Prevent editing resolved barcode items
 	if (item.is_resolved_barcode) return;
 
+	quantityDraft.value = { item_code: item.item_code, uom: item.uom, text: value };
+
 	const qty = Number.parseFloat(value);
 
-	// If the input isn't a valid number (e.g., user cleared the field), do nothing
-	if (isNaN(qty)) return;
-
-	// If quantity is zero or negative, remove the item from the cart
-	if (qty <= 0) return emit("remove-item", item.item_code, item.uom);
+	// Not a positive number (yet): cleared field, "0", "0.", ".", "-"
+	if (!(qty > 0)) return;
 
 	// For positive numbers, update quantity immediately (no rounding here while typing)
 	emit("update-quantity", item.item_code, qty, item.uom);
@@ -2067,14 +2083,18 @@ function updateQuantity(item, value) {
 /**
  * Handle quantity input blur - validate and round.
  * Called when user leaves the quantity input field.
- * - Removes item if quantity is 0 or invalid
+ * - Removes item if 0 or a negative number was typed
+ * - Keeps the last quantity if the field was left empty
  * - Rounds to 4 decimal places for consistency
  *
  * @param {Object} item - Cart item that lost focus
  */
 function handleQuantityBlur(item) {
+	const typedQty = Number.parseFloat(draftFor(item)?.text);
+	quantityDraft.value = null;
+
 	// When user leaves the input field, round and validate
-	if (!item.quantity || item.quantity <= 0) {
+	if (typedQty <= 0 || !item.quantity || item.quantity <= 0) {
 		// If quantity is 0 or invalid, remove the item
 		emit("remove-item", item.item_code, item.uom);
 	} else {
