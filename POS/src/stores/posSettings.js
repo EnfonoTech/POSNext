@@ -1,3 +1,4 @@
+import { recallForProfile, rememberForProfile } from "@/utils/offline/profileCache";
 import { createResource } from "frappe-ui";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
@@ -211,6 +212,7 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 			const preloadedSettings = bootstrapStore.getPreloadedPOSSettings();
 			if (preloadedSettings && Object.keys(preloadedSettings).length > 0) {
 				Object.assign(settings.value, preloadedSettings);
+				rememberForProfile("settings", posProfile, preloadedSettings);
 				isLoaded.value = true;
 				isLoading.value = false;
 				return true;
@@ -222,9 +224,14 @@ export const usePOSSettingsStore = defineStore("posSettings", () => {
 		// Fallback to API call
 		try {
 			await settingsResource.submit({ pos_profile: posProfile });
+			rememberForProfile("settings", posProfile, settings.value);
 			return true;
 		} catch {
-			return false;
+			const lastKnown = recallForProfile("settings", posProfile);
+			if (!lastKnown) return false;
+			Object.assign(settings.value, lastKnown);
+			isLoaded.value = true;
+			return true;
 		}
 	}
 

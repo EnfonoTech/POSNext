@@ -17,7 +17,10 @@
  * @module workers/offline.worker
  */
 
+// Static: the worker is inlined in the page bundle, where a relative chunk cannot be loaded
+import Dexie from "dexie";
 import { logger } from "../utils/logger";
+import { extractBarcodes, rankItemsByWords } from "../utils/offline/itemLookup";
 import { generateOfflineId } from "../utils/offline/uuid";
 
 const log = logger.create("OfflineWorker");
@@ -93,10 +96,6 @@ async function initDB() {
 
 		for (let attempt = 1; attempt <= CONFIG.MAX_RETRY_ATTEMPTS; attempt++) {
 			try {
-				// Dynamic import for worker context
-				const dexieModule = await import("dexie");
-				const Dexie = dexieModule.default || dexieModule;
-
 				// Create singleton instance
 				db = new Dexie(CONFIG.DB_NAME);
 
@@ -218,31 +217,6 @@ function recordMetric(operation, duration, isError = false) {
 }
 
 /**
- * Extract and normalize barcodes from item (optimized for zero-copy)
- * @param {Object} item - Item object
- * @returns {Array<string>} Normalized barcode array
- */
-function extractBarcodes(item) {
-	// Fast path: already normalized
-	if (Array.isArray(item.barcodes)) return item.barcodes;
-
-	// Single barcode
-	if (item.barcode) return [item.barcode];
-
-	// item_barcode field (various formats)
-	if (item.item_barcode) {
-		if (Array.isArray(item.item_barcode)) {
-			return item.item_barcode
-				.map((b) => (typeof b === "object" ? b.barcode : b))
-				.filter(Boolean);
-		}
-		return [item.item_barcode];
-	}
-
-	return [];
-}
-
-/**
  * Split array into chunks for batch processing
  * @param {Array} array - Array to chunk
  * @param {number} size - Chunk size
@@ -341,7 +315,7 @@ async function pingServer() {
 		const controller = new AbortController();
 		const timeoutId = setTimeout(() => controller.abort(), 3000);
 
-		const response = await fetch("/api/method/pos_next.api.ping", {
+		const response = await fetch(`${self.location.origin}/api/method/pos_next.api.ping`, {
 			method: "GET",
 			signal: controller.signal,
 		});
@@ -537,7 +511,8 @@ async function searchCachedItems(searchTerm = "", limit = 50, offset = 0) {
 			const barcodeResults = await db
 				.table("items")
 				.where("barcodes")
-				.equals(term)
+				.anyOfIgnoreCase([term])
+				.distinct()
 				.filter((item) => !item.disabled)
 				.limit(limit)
 				.toArray();
@@ -579,38 +554,10 @@ async function searchCachedItems(searchTerm = "", limit = 50, offset = 0) {
 			}
 		}
 
-		// Fallback: Multi-word or complex search
-		// Fetch larger sample and filter in memory (trade memory for speed)
-		const allItems = await db
-			.table("items")
-			.filter((item) => !item.disabled)
-			.limit(limit * 10)
-			.toArray();
-
-		const results = allItems
-			.map((item) => {
-				const searchable = `${item.item_code || ""} ${item.item_name || ""} ${
-					item.description || ""
-				}`.toLowerCase();
-
-				// All words must match
-				if (!searchWords.every((word) => searchable.includes(word))) {
-					return null;
-				}
-
-				// Score for relevance ranking
-				let score = 100;
-				if (item.item_name?.toLowerCase() === term) score = 1000;
-				else if (item.item_code?.toLowerCase() === term) score = 900;
-				else if (item.item_name?.toLowerCase().startsWith(term)) score = 500;
-				else if (item.item_code?.toLowerCase().startsWith(term)) score = 400;
-
-				return { item, score };
-			})
-			.filter(Boolean)
-			.sort((a, b) => b.score - a.score)
-			.slice(0, limit)
-			.map(({ item }) => item);
+		// Multi-word search: every cached item is checked, otherwise items beyond
+		// the first page of the catalogue can never be found offline
+		const allItems = await db.table("items").toArray();
+		const results = rankItemsByWords(allItems, term, limit);
 
 		const duration = Math.round(performance.now() - startTime);
 		recordMetric("searchCachedItems", duration, false);
@@ -1506,7 +1453,7 @@ async function fetchStockFromServer() {
 			headers["X-Frappe-CSRF-Token"] = csrfToken;
 		}
 
-		const response = await fetch("/api/method/pos_next.api.items.get_stock_quantities", {
+		const response = await fetch(`${self.location.origin}/api/method/pos_next.api.items.get_stock_quantities`, {
 			method: "POST",
 			headers,
 			body: JSON.stringify({

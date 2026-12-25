@@ -4,6 +4,7 @@
  * Enhanced with retry logic, graceful degradation, and error recovery
  */
 
+import OfflineWorker from "../../workers/offline.worker.js?worker&inline";
 import { logger } from "../logger";
 import { offlineState } from "./offlineState";
 
@@ -45,11 +46,9 @@ class OfflineWorkerClient {
 			this.initAttempts++;
 			this.workerCrashed = false;
 
-			// Create worker using Vite's worker import syntax
-			this.worker = new Worker(
-				new URL("../../workers/offline.worker.js?worker", import.meta.url),
-				{ type: "module" }
-			);
+			// Inlined in the page bundle: a browser asks for a worker file outside the
+			// service worker's /pos scope, so a separate file cannot load offline
+			this.worker = new OfflineWorker();
 
 			// Handle messages from worker
 			this.worker.onmessage = (event) => {

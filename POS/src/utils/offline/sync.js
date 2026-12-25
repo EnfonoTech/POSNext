@@ -129,7 +129,8 @@ export const getOfflineInvoiceByOfflineId = async (offlineId) => {
 	if (!offlineId) return null;
 	try {
 		const row = await db.invoice_queue.where("offline_id").equals(offlineId).first();
-		return row?.data || null;
+		// timestamp = when the sale was made, so a reprint keeps the sale's own time
+		return row?.data ? { ...row.data, timestamp: row.timestamp } : null;
 	} catch (error) {
 		log.error("Failed to look up offline invoice", { offlineId, error });
 		return null;

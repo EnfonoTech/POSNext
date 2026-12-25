@@ -1,3 +1,4 @@
+import { recallForProfile, rememberForProfile } from "@/utils/offline/profileCache";
 import { createResource } from "frappe-ui";
 import { computed, ref, toRaw } from "vue";
 import { isOffline, getCachedItem } from "@/utils/offline";
@@ -1149,9 +1150,10 @@ export function useInvoice() {
 					customer_group: result.customer_group,
 				};
 			}
+			rememberForProfile("default_customer", posProfile.value, customer.value);
 		} catch (error) {
-			// Silently fail - default customer is optional
-			console.log("No default customer set in POS Profile");
+			// Default customer is optional; without internet use the last known one
+			customer.value = recallForProfile("default_customer", posProfile.value);
 		}
 	}
 
@@ -1223,6 +1225,7 @@ export function useInvoice() {
 		try {
 			const result = await getTaxesResource.submit({ pos_profile: profileName });
 			taxRules.value = result?.data || result || [];
+			rememberForProfile("tax_rules", profileName, taxRules.value);
 
 			// Load tax inclusive setting from POS Settings if provided
 			if (posSettings && posSettings.tax_inclusive !== undefined) {
@@ -1238,8 +1241,14 @@ export function useInvoice() {
 			return taxRules.value;
 		} catch (error) {
 			console.error("Error loading tax rules:", error);
-			taxRules.value = [];
-			return [];
+			// Started without internet: without rules the bills would carry no VAT
+			taxRules.value = recallForProfile("tax_rules", profileName) || [];
+			if (posSettings && posSettings.tax_inclusive !== undefined) {
+				taxInclusive.value = posSettings.tax_inclusive || false;
+			}
+			invoiceItems.value.forEach((item) => recalculateItem(item));
+			rebuildIncrementalCache();
+			return taxRules.value;
 		}
 	}
 

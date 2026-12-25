@@ -13,6 +13,33 @@ const DEFAULT_PRINT_FORMAT = "POS Next Receipt";
 // Shared helpers
 // ============================================================================
 
+/** Local date and time of a sale, in the format the server uses. */
+export function localPostingStamp(when = new Date()) {
+	const two = (n) => String(n).padStart(2, "0");
+	return {
+		posting_date: `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}`,
+		posting_time: `${two(when.getHours())}:${two(when.getMinutes())}:${two(when.getSeconds())}`,
+	};
+}
+
+/**
+ * Date line of the receipt. A date without a time is read as UTC midnight by
+ * the browser and printed as 3:00 AM in Riyadh, so the time shows only if known.
+ */
+function formatReceiptDate(invoiceData) {
+	const { posting_date, posting_time } = invoiceData;
+	if (!posting_date) return new Date().toLocaleString();
+	const time = String(posting_time || "00:00:00").split(".")[0].padStart(8, "0");
+	const when = new Date(`${posting_date}T${time}`);
+	if (Number.isNaN(when.getTime())) return String(posting_date);
+	return posting_time ? when.toLocaleString() : when.toLocaleDateString();
+}
+
+/** Short number a cashier can read out; the full id is 48 characters long. */
+function receiptNumber(invoiceData) {
+	return invoiceData.is_offline ? String(invoiceData.name).slice(-8).toUpperCase() : invoiceData.name;
+}
+
 function formatCurrency(amount) {
 	return Number.parseFloat(amount || 0).toFixed(2);
 }
@@ -63,7 +90,9 @@ function receiptDocFromQueuedInvoice(offlineId, raw) {
 		doctype: "Sales Invoice",
 		is_offline: true,
 		pos_profile: raw.pos_profile,
-		posting_date: raw.posting_date || new Date().toISOString().slice(0, 10),
+		...(raw.posting_date
+			? { posting_date: raw.posting_date, posting_time: raw.posting_time }
+			: localPostingStamp(raw.timestamp ? new Date(raw.timestamp) : undefined)),
 		company: raw.company,
 		customer_name: raw.customer,
 		items: items.map((item) => ({
@@ -203,16 +232,26 @@ export function buildReceiptHTML(invoiceData) {
 			<div class="receipt">
 				<div class="header">
 					<div class="company-name">${invoiceData.company || "FatehPOS"}</div>
-					<div style="font-size: 12px;">${invoiceData.header || __("TAX INVOICE")}</div>
+					<div style="font-size: 12px;">${
+						invoiceData.header ||
+						(invoiceData.is_offline ? __("TEMPORARY RECEIPT") : __("TAX INVOICE"))
+					}</div>
+					${
+						invoiceData.company_tax_id
+							? `<div style="font-size: 12px;">${__("VAT No:")} ${invoiceData.company_tax_id}</div>`
+							: ""
+					}
 				</div>
 
-				${invoiceData.is_offline ? `<div class="offline-badge">${__("OFFLINE — PENDING SYNC")}</div>` : ""}
+				${invoiceData.is_offline ? `<div class="offline-badge">${__(
+								"OFFLINE — PENDING SYNC"
+						  )}<br>${__("Tax invoice available when the internet is back")}</div>` : ""}
 
 				<div class="invoice-info">
-					<div><span>${__("Invoice #:")}</span><span><strong>${invoiceData.name}</strong></span></div>
-					<div><span>${__("Date:")}</span><span>${new Date(
-		invoiceData.posting_date || Date.now()
-	).toLocaleString()}</span></div>
+					<div><span>${__("Invoice #:")}</span><span><strong>${receiptNumber(
+		invoiceData
+	)}</strong></span></div>
+					<div><span>${__("Date:")}</span><span>${formatReceiptDate(invoiceData)}</span></div>
 					${
 						invoiceData.customer_name || invoiceData.customer
 							? `<div><span>${__("Customer:")}</span><span>${

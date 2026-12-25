@@ -1060,12 +1060,7 @@ import { cleanupUserSession } from "@/utils/sessionCleanup";
 import { offlineWorker } from "@/utils/offline/workerClient";
 import { cacheOfflineReceiptPayload } from "@/utils/offline/offlineReceiptCache";
 import { cacheInvoiceHistory, getCachedInvoiceHistory } from "@/utils/offline/sync";
-import {
-	hydrateLocalOnlyInvoice,
-	printInvoice,
-	printInvoiceByName,
-	printWithSilentFallback,
-} from "@/utils/printInvoice";
+import { hydrateLocalOnlyInvoice, printInvoice, printInvoiceByName, printWithSilentFallback, localPostingStamp } from "@/utils/printInvoice";
 import { qzConnected, connect as qzConnect, disconnect as qzDisconnect } from "@/utils/qzTray";
 
 import { Button, Dialog, createResource } from "frappe-ui";
@@ -1539,6 +1534,14 @@ onMounted(async () => {
 		await cartStore.loadTaxRules(shiftStore.profileName, posSettingsStore.settings);
 
 		_initializedKey = `${shiftStore.profileName}::${shiftStore.currentShift?.name}`;
+
+		// Bills kept from before a restart: the auto-sync runs only when the connection
+		// comes back while the page is open. Not awaited, selling can start meanwhile.
+		if (!offlineStore.isOffline) {
+			offlineStore
+				.syncAllPending()
+				.catch((error) => log.error("Upload of waiting offline bills failed", error));
+		}
 	}
 });
 
@@ -2167,8 +2170,9 @@ async function handlePaymentCompleted(paymentData) {
 				doctype: "Sales Invoice",
 				is_offline: true,
 				pos_profile: cartStore.posProfile,
-				posting_date: new Date().toISOString().slice(0, 10),
+				...localPostingStamp(),
 				company: shiftStore.profileCompany || undefined,
+				company_tax_id: shiftStore.companyTaxId || undefined,
 				customer_name: customerLabel,
 				items: preparedItems.map((item) => ({
 					...item,
