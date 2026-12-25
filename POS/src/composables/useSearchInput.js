@@ -1,4 +1,4 @@
-import { computed, ref, watch, nextTick, onUnmounted } from "vue";
+import { computed, ref, toValue, watch, nextTick, onUnmounted } from "vue";
 import { QueuedMutex } from "@/utils/mutex";
 
 /** A scanner sends its keys at most this far apart; a person typing is slower. */
@@ -41,8 +41,17 @@ function readScannerChoice(key) {
  * @param {Object} options.showWarning        - useToast().showWarning
  * @param {import('vue').Ref<boolean>} options.isAnyDialogOpen
  * @param {string|null} [options.user]        - Session user the scanner button is remembered for
+ * @param {import('vue').Ref<boolean>} [options.scannerOnByDefault]
+ *        POS Profile setting: every start of the till turns the scanner and auto-add on
  */
-export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialogOpen, user }) {
+export function useSearchInput({
+	itemStore,
+	onItemFound,
+	showWarning,
+	isAnyDialogOpen,
+	user,
+	scannerOnByDefault,
+}) {
 	const scannerKey = `pos_next_barcode_scanner:${user || "guest"}`;
 	const scannerWasOn = readScannerChoice(scannerKey);
 
@@ -316,6 +325,17 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 			}
 		},
 		{ flush: "sync" }
+	);
+
+	// The profile can arrive after the till has opened. A cashier may still switch it off until the next start.
+	watch(
+		() => Boolean(toValue(scannerOnByDefault)),
+		(on) => {
+			if (!on) return;
+			scannerEnabled.value = true;
+			autoAddEnabled.value = true;
+		},
+		{ immediate: true, flush: "sync" }
 	);
 
 	// ---- Scans typed while the search box has no focus ----

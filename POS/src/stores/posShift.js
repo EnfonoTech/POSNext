@@ -32,6 +32,9 @@ export const usePOSShiftStore = defineStore("posShift", () => {
 	const maximumExpenseAmount = computed(
 		() => Number.parseFloat(currentProfile.value?.posa_maximum_expense_amount) || 0,
 	);
+	const scannerOnByDefault = computed(
+		() => Number(currentProfile.value?.posa_scanner_on_by_default || 0) === 1,
+	);
 
 	// Actions
 	function updateShiftDuration() {
@@ -118,6 +121,7 @@ export const usePOSShiftStore = defineStore("posShift", () => {
 		writeOffLimit,
 		allowPosExpense,
 		maximumExpenseAmount,
+		scannerOnByDefault,
 
 		// Actions
 		updateShiftDuration,
