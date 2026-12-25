@@ -15,6 +15,7 @@ let api;
 let dialogOpen;
 let button;
 let qty;
+let onByDefault;
 
 function mountTill() {
 	const itemStore = {
@@ -35,6 +36,7 @@ function mountTill() {
 					showWarning: vi.fn(),
 					isAnyDialogOpen: dialogOpen,
 					user: "cashier@test",
+					scannerOnByDefault: onByDefault,
 				});
 				return () => h("input", { id: "item-search", ref: api.searchInputRef });
 			},
@@ -53,6 +55,7 @@ beforeEach(() => {
 	button = document.getElementById("checkout");
 	qty = document.getElementById("qty");
 	dialogOpen = ref(false);
+	onByDefault = ref(false);
 	mountTill();
 });
 
@@ -137,5 +140,47 @@ describe("scanner button after a refresh", () => {
 
 	it("starts off for a cashier who never used it", () => {
 		expect(api.scannerEnabled.value).toBe(false);
+	});
+});
+
+describe("scanner on by default (POS Profile setting)", () => {
+	const isOn = () => [api.scannerEnabled.value, api.autoAddEnabled.value];
+	function openTill() {
+		app.unmount();
+		mountTill();
+	}
+
+	it("starts on for a cashier who never used the button", () => {
+		onByDefault.value = true;
+		openTill();
+		expect(isOn()).toEqual([true, true]);
+	});
+
+	it("turns on when the profile arrives after the till has opened", () => {
+		openTill();
+		expect(isOn()).toEqual([false, false]);
+		onByDefault.value = true;
+		expect(isOn()).toEqual([true, true]);
+	});
+
+	it("comes back on at the next start after a cashier switched it off", async () => {
+		onByDefault.value = true;
+		openTill();
+		api.toggleBarcodeScanner();
+		await nextTick();
+		expect(isOn()).toEqual([false, false]);
+		openTill();
+		expect(isOn()).toEqual([true, true]);
+	});
+
+	it("changes nothing where the setting is off or missing", () => {
+		for (const value of [false, undefined]) {
+			onByDefault.value = value;
+			openTill();
+			expect(isOn()).toEqual([false, false]);
+		}
+		localStorage.setItem(KEY, "1");
+		openTill();
+		expect(isOn()).toEqual([true, true]);
 	});
 });

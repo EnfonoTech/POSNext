@@ -957,6 +957,7 @@ import ItemsPagination from "@/components/sale/ItemsPagination.vue";
 import WarehouseAvailabilityDialog from "@/components/sale/WarehouseAvailabilityDialog.vue";
 import { useItemSearchStore } from "@/stores/itemSearch";
 import { usePOSSettingsStore } from "@/stores/posSettings";
+import { usePOSShiftStore } from "@/stores/posShift";
 import { useStock } from "@/composables/useStock";
 import { useItemsViewMode } from "@/composables/useItemsViewMode";
 import { session } from "@/data/session";
@@ -999,6 +1000,7 @@ const emit = defineEmits(["item-selected"]);
 // Use composables
 const { getItemStockStatus } = useStock();
 const settingsStore = usePOSSettingsStore();
+const { scannerOnByDefault } = storeToRefs(usePOSShiftStore());
 const { showError, showWarning } = useToast();
 const { isAnyDialogOpen } = useDialogState();
 
@@ -1041,6 +1043,7 @@ const {
 	showWarning,
 	isAnyDialogOpen,
 	user: session.user,
+	scannerOnByDefault,
 });
 
 // Keyboard-highlighted result: the parent's prop wins, else the search composable's
