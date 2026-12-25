@@ -1,6 +1,13 @@
 import { computed, ref, watch, nextTick, onUnmounted } from "vue";
 import { QueuedMutex } from "@/utils/mutex";
 
+/** A scanner sends its keys at most this far apart; a person typing is slower. */
+const SCAN_KEY_GAP_MS = 80;
+/** Fewer fast characters than this can be two or three keys rolled together by hand. */
+const SCAN_MIN_LENGTH = 6;
+/** This many digits behind a name are a barcode at any speed (EAN-8 is the shortest retail code). */
+const BARCODE_DIGITS_AT_END = /\d{8,}$/;
+
 /** Whether this user left the scanner button on; off when nothing is stored. */
 function readScannerChoice(key) {
 	try {
@@ -51,6 +58,10 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 
 	// --- Internal (non-reactive) ---
 	let autoSearchTimer = null;
+	// The characters that arrived at scanner speed at the end of the box: where they start, and the last input seen
+	let fastRunStart = 0;
+	let lastValue = "";
+	let lastInputAt = Number.NEGATIVE_INFINITY;
 	const barcodeQueue = new QueuedMutex({ timeout: 10000, name: "BarcodeSearch" });
 
 	// ---- Timer helpers ----
@@ -60,6 +71,36 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 			clearTimeout(autoSearchTimer);
 			autoSearchTimer = null;
 		}
+	}
+
+	// ---- Typing or scanning ----
+
+	const isNumber = (value) => /^\d+$/.test(value.trim());
+
+	function resetFastRun(value = "") {
+		lastValue = value;
+		fastRunStart = value.length;
+		lastInputAt = Number.NEGATIVE_INFINITY;
+	}
+
+	function trackFastRun(value, at) {
+		const appended = value.length > lastValue.length && value.startsWith(lastValue);
+		if (!appended) {
+			fastRunStart = 0;
+		} else if (at - lastInputAt > SCAN_KEY_GAP_MS) {
+			fastRunStart = lastValue.length;
+		}
+		lastValue = value;
+		lastInputAt = at;
+	}
+
+	/** The scan at the end of the box, without a name typed before it; "" when the box holds only typing or digits. */
+	function scannedPart(value) {
+		if (value !== lastValue || isNumber(value)) return "";
+		const run = value.slice(fastRunStart).trim();
+		const fast = run.length >= SCAN_MIN_LENGTH ? run : "";
+		const digits = value.trim().match(BARCODE_DIGITS_AT_END)?.[0] ?? "";
+		return digits.length > fast.length ? digits : fast;
 	}
 
 	// ---- Focus ----
@@ -79,6 +120,7 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 		clearAutoSearchTimer();
 		highlightedIndex.value = -1;
 		itemStore.clearSearch();
+		resetFastRun();
 		if (searchInputRef.value) {
 			searchInputRef.value.value = "";
 		}
@@ -108,6 +150,7 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 
 			// Snapshot the barcode and the visible results NOW, before anything overwrites them
 			const barcode = searchInputRef.value?.value?.trim() || itemStore.searchTerm?.trim();
+			const scan = scannedPart(searchInputRef.value?.value ?? "");
 			const visibleItems = itemStore.searchTerm?.trim() ? [...(itemStore.filteredItems || [])] : [];
 			const highlighted = visibleItems[highlightedIndex.value];
 			if (barcode) {
@@ -122,7 +165,7 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 				}
 
 				// Queue the search with the captured barcode
-				processBarcodeScan(barcode, autoAddEnabled.value, visibleItems);
+				processBarcodeScan(barcode, autoAddEnabled.value, visibleItems, scan);
 			}
 			return;
 		}
@@ -137,10 +180,13 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 	 *   1. itemStore.setSearchTerm() triggers the store's own debounce for
 	 *      updating the displayed item grid.
 	 *   2. autoSearchTimer (500 ms) triggers auto-add behaviour — completely
-	 *      separate from display.
+	 *      separate from display. It runs for a scan or a plain number, never
+	 *      for a name typed by hand: that stays in the box as a search.
 	 */
 	function handleSearchInput(event) {
 		const value = event.target.value;
+
+		trackFastRun(value, event.timeStamp || performance.now());
 
 		// Guard: ignore stale empty events after search was already cleared
 		if (!value && !itemStore.searchTerm) {
@@ -152,16 +198,14 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 
 		clearAutoSearchTimer();
 
-		// Auto-add: after user stops typing for 500 ms, trigger barcode search
-		if (autoAddEnabled.value && value.trim().length > 0) {
+		// Auto-add: 500 ms after the last key of a scan (or of a typed number), trigger barcode search
+		const scan = scannedPart(value);
+		if (autoAddEnabled.value && (scan || isNumber(value))) {
 			autoSearchTimer = setTimeout(() => {
-				const barcode =
-					searchInputRef.value?.value?.trim() || itemStore.searchTerm?.trim();
-				if (barcode) {
-					itemStore.clearSearch();
-					if (searchInputRef.value) searchInputRef.value.value = "";
-					processBarcodeScan(barcode, true);
-				}
+				itemStore.clearSearch();
+				resetFastRun();
+				if (searchInputRef.value) searchInputRef.value.value = "";
+				processBarcodeScan(value.trim(), true, [], scan);
 			}, 500);
 		}
 	}
@@ -187,20 +231,24 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 	 * @param {string}  barcode      - Pre-captured barcode value
 	 * @param {boolean} forceAutoAdd - When true, item is added without user click
 	 * @param {Array}   [visibleItems] - Results that were visible when Enter was pressed
+	 * @param {string}  [scan]       - The scanned end of `barcode`, tried when the whole text is no barcode:
+	 *                                 a scan that landed behind a name typed by hand
 	 */
-	function processBarcodeScan(barcode, forceAutoAdd, visibleItems = []) {
+	function processBarcodeScan(barcode, forceAutoAdd, visibleItems = [], scan = "") {
 		const shouldAutoAdd = forceAutoAdd || (scannerEnabled.value && autoAddEnabled.value);
 
 		barcodeQueue.withLock(async () => {
-			try {
-				const item = await itemStore.searchByBarcode(barcode);
-				if (item) {
-					onItemFound(item, shouldAutoAdd);
-					focusSearchInput();
-					return;
+			for (const code of new Set([barcode, scan || barcode])) {
+				try {
+					const item = await itemStore.searchByBarcode(code);
+					if (item) {
+						onItemFound(item, shouldAutoAdd);
+						focusSearchInput();
+						return;
+					}
+				} catch (error) {
+					console.error("Barcode API error:", error);
 				}
-			} catch (error) {
-				console.error("Barcode API error:", error);
 			}
 
 			// Barcode not found — fall back to the results snapshotted on Enter
@@ -214,6 +262,7 @@ export function useSearchInput({ itemStore, onItemFound, showWarning, isAnyDialo
 				if (!searchInputRef.value?.value && !itemStore.searchTerm) {
 					itemStore.setSearchTerm(barcode);
 					if (searchInputRef.value) searchInputRef.value.value = barcode;
+					resetFastRun(barcode); // the next scan starts behind it
 				}
 				showWarning(
 					__("No barcode matches «{0}». Pick from the results or scan the barcode again.", [
