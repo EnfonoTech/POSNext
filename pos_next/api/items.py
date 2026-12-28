@@ -1910,6 +1910,11 @@ def on_item_price_change(doc, method=None):
 		frappe.cache().delete_value(f"pos_item_groups:{profile}")
 
 
+def on_pos_profile_change(doc, method=None):
+	"""Drop the cached group tabs when a profile is saved, so a new row order shows on the next page load."""
+	frappe.cache().delete_value(f"pos_item_groups:{doc.name}")
+
+
 def _groups_with_priced_items(pos_profile_doc, group_names):
 	"""Narrow `group_names` to those holding at least one sellable item.
 
@@ -1945,13 +1950,15 @@ def get_item_groups(pos_profile):
 		POSItemGroup = DocType("POS Item Group")
 		ItemGroup = DocType("Item Group")
 
-		configured_groups = (
-			frappe.qb.from_(POSItemGroup)
-			.select(POSItemGroup.item_group)
-			.distinct()
-			.where(POSItemGroup.parent == pos_profile)
-			.orderby(POSItemGroup.item_group)
-			.run(pluck="item_group")
+		# Tabs follow the row order of the POS Profile. A group listed twice keeps its first place.
+		configured_groups = list(
+			dict.fromkeys(
+				frappe.qb.from_(POSItemGroup)
+				.select(POSItemGroup.item_group)
+				.where(POSItemGroup.parent == pos_profile)
+				.orderby(POSItemGroup.idx)
+				.run(pluck="item_group")
+			)
 		)
 
 		profile_doc = frappe.get_cached_doc("POS Profile", pos_profile)
