@@ -2438,8 +2438,9 @@ async function handlePaymentCompleted(paymentData) {
 					draftsStore.deleteDraft(draftIdToDelete);
 				}
 
-				// Refresh stock - Direct API (50-200ms), no Socket.IO lag!
-				await stockStore.refresh(soldItemCodes, shiftStore.profileWarehouse);
+				// Refresh stock in the background: the print option must not wait for it.
+				// refresh() handles its own errors.
+				stockStore.refresh(soldItemCodes, shiftStore.profileWarehouse);
 
 				// Keep the offline batch cache in step; the refresh above covers stock only
 				for (const item of soldBatches) {

@@ -14,7 +14,7 @@
  * 2. Direct Refresh (API):
  *    - Own invoice submission → calls refresh() with sold items
  *    - Manual refresh / warehouse change → calls refresh() with all items
- *    - Clears reservations + fetches fresh stock (50-200ms)
+ *    - Fetches fresh stock; reservations stay as the cart has them
  *
  * Everything else is just Pinia reactivity doing its job.
  */
@@ -110,15 +110,13 @@ export const useStockStore = defineStore("stock", () => {
 
 	// Refresh stock from server (direct API call)
 	// Called after invoice submission, manual refresh, or warehouse change
-	// Snapshots reservations before fetching to prevent UI flicker
+	// Touches server stock only: the cashier may be filling the next bill while this runs,
+	// so reservations are left to reserve()
 	// This is the fallback when realtime Socket.IO is down
 	const refresh = async (itemCodes, targetWarehouse) => {
 		if (!targetWarehouse && !warehouse.value) return;
 
 		refreshing.value = true;
-
-		// Snapshot current reservations to restore after fetch
-		const reservationSnapshot = new Map(reserved.value);
 
 		try {
 			const codesToRefresh = itemCodes || Array.from(server.value.keys());
@@ -138,14 +136,9 @@ export const useStockStore = defineStore("stock", () => {
 			// Update IndexedDB and wait for timestamp update
 			await offlineWorker.updateStockQuantities(stockData).catch(() => {});
 
-			// Restore reservations after fetch completes
-			reserved.value = reservationSnapshot;
-
 			log.success(`Refreshed ${stockData.length} items`);
 		} catch (error) {
 			log.error("Refresh failed", error);
-			// Restore reservations even on error
-			reserved.value = reservationSnapshot;
 		} finally {
 			refreshing.value = false;
 		}
